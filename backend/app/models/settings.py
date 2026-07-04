@@ -1,0 +1,21 @@
+from sqlalchemy import Column, Integer, String, DateTime
+from datetime import datetime
+from app.database import Base
+
+class SystemSettings(Base):
+    __tablename__ = "settings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    backend_url = Column(String, nullable=False, default="http://localhost:8000")
+    polling_interval = Column(Integer, nullable=False, default=15)
+    app_version = Column(String, nullable=False, default="v2.4.1 (Stable Release)")
+    queue_gen_interval = Column(Integer, nullable=False, default=6)
+
+class GoogleSheetConfiguration(Base):
+    __tablename__ = "google_sheet_configuration"
+
+    id = Column(Integer, primary_key=True, index=True)
+    spreadsheet_url = Column(String, nullable=False)
+    sheet_name = Column(String, nullable=False, default="Sheet1")
+    status = Column(String, nullable=False, default="disconnected")
+    last_checked = Column(DateTime, default=datetime.utcnow)
