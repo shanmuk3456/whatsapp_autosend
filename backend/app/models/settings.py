@@ -6,7 +6,7 @@ class SystemSettings(Base):
     __tablename__ = "settings"
 
     id = Column(Integer, primary_key=True, index=True)
-    backend_url = Column(String, nullable=False, default="http://localhost:8000")
+    backend_url = Column(String, nullable=False, default="https://whatsappautosend-production.up.railway.app")
     polling_interval = Column(Integer, nullable=False, default=15)
     app_version = Column(String, nullable=False, default="v2.4.1 (Stable Release)")
     queue_gen_interval = Column(Integer, nullable=False, default=6)

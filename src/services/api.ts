@@ -16,7 +16,7 @@ export const triggerToast = (message: string, type: 'success' | 'error' | 'info'
 };
 
 const api = axios.create({
-  baseURL: 'http://localhost:8000',
+  baseURL: 'https://whatsappautosend-production.up.railway.app',
   timeout: 15000,
 });
 
@@ -33,7 +33,7 @@ api.interceptors.response.use(
     if (error.code === 'ECONNABORTED') {
       message = 'Request timed out. Please check server performance.';
     } else if (!error.response) {
-      message = 'Network error. Please verify backend is running on http://localhost:8000.';
+      message = 'Network error. Please verify backend is running on https://whatsappautosend-production.up.railway.app.';
     } else {
       const status = error.response.status;
       const data = error.response.data;
@@ -283,7 +283,7 @@ export const settingsService = {
       };
     } catch {
       return {
-        backendUrl: 'http://localhost:8000',
+        backendUrl: 'https://whatsappautosend-production.up.railway.app',
         pollingInterval: 15,
         appVersion: 'v2.4.1 (Stable Release)',
         googleSheetUrl: '',

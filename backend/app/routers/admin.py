@@ -394,7 +394,7 @@ def get_settings(db: Session = Depends(get_db)):
     settings_row = db.query(SystemSettings).first()
     if not settings_row:
         settings_row = SystemSettings(
-            backend_url="http://localhost:8000",
+            backend_url="https://whatsappautosend-production.up.railway.app",
             polling_interval=15,
             app_version="v2.4.1 (Stable Release)",
             queue_gen_interval=6,

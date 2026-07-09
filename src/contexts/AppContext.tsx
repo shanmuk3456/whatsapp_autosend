@@ -66,7 +66,7 @@ const AppContext = createContext<AppContextProps | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [settings, setSettings] = useState<SystemSettings>({
-    backendUrl: 'http://localhost:8000',
+    backendUrl: 'https://whatsappautosend-production.up.railway.app',
     pollingInterval: 15,
     appVersion: 'v2.4.1 (Stable Release)',
     googleSheetUrl: 'https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit',
