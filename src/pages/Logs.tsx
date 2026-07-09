@@ -1,18 +1,22 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useApp } from '../contexts/AppContext';
 import { Button, StatusBadge } from '../components/UI';
 import { logsService } from '../services/api';
 import type { QueueItem } from '../types';
 
 export const Logs: React.FC = () => {
+  const { campaigns } = useApp();
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedCampaignId, setSelectedCampaignId] = useState<string>('all');
   const [isExporting, setIsExporting] = useState(false);
   const [logs, setLogs] = useState<QueueItem[]>([]);
   const [page, setPage] = useState(1);
   const [totalEntries, setTotalEntries] = useState(0);
 
-  const fetchLogs = useCallback(async (activePage: number, query: string) => {
+  const fetchLogs = useCallback(async (activePage: number, query: string, campId: string) => {
     try {
-      const res = await logsService.getLogs(activePage, query);
+      const numericCampId = campId !== 'all' ? (campId === 'none' ? undefined : parseInt(campId)) : undefined;
+      const res = await logsService.getLogs(activePage, query, numericCampId);
       setLogs(res.data);
       setTotalEntries(res.totalEntries);
     } catch (err) {
@@ -22,17 +26,17 @@ export const Logs: React.FC = () => {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      fetchLogs(page, searchQuery);
+      fetchLogs(page, searchQuery, selectedCampaignId);
     }, 300);
     return () => clearTimeout(timer);
-  }, [page, searchQuery, fetchLogs]);
+  }, [page, searchQuery, selectedCampaignId, fetchLogs]);
 
   useEffect(() => {
     const interval = setInterval(() => {
-      fetchLogs(page, searchQuery);
+      fetchLogs(page, searchQuery, selectedCampaignId);
     }, 30000);
     return () => clearInterval(interval);
-  }, [page, searchQuery, fetchLogs]);
+  }, [page, searchQuery, selectedCampaignId, fetchLogs]);
 
   const handleExport = () => {
     setIsExporting(true);
@@ -42,7 +46,11 @@ export const Logs: React.FC = () => {
     }, 1000);
   };
 
-  const filteredLogs = logs;
+  const handlePageChange = (newPage: number) => {
+    if (newPage >= 1 && newPage <= Math.ceil(totalEntries / 50)) {
+      setPage(newPage);
+    }
+  };
 
   return (
     <div className="max-w-7xl mx-auto space-y-lg">
@@ -58,13 +66,6 @@ export const Logs: React.FC = () => {
         </div>
         <div className="flex items-center gap-3 w-full md:w-auto">
           <Button
-            variant="outline"
-            icon="filter_list"
-            onClick={() => alert('Filter logs by status or source.')}
-          >
-            Filter
-          </Button>
-          <Button
             variant="primary"
             icon="download"
             isLoading={isExporting}
@@ -78,148 +79,97 @@ export const Logs: React.FC = () => {
       {/* Bento Layout Container */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
         {/* Quick Stats Row */}
-        <div className="col-span-1 md:col-span-12 grid grid-cols-1 sm:grid-cols-3 gap-6">
-          <div className="bg-surface-container-lowest rounded-xl p-6 border border-outline-variant/30 shadow-[0px_1px_3px_rgba(0,0,0,0.05)] flex items-center gap-4">
-            <div className="w-12 h-12 rounded-full bg-primary/10 flex items-center justify-center text-primary">
-              <span className="material-symbols-outlined">send</span>
-            </div>
-            <div>
-              <p className="font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">
-                Total Sent Today
-              </p>
-              <p className="font-headline-md text-headline-md font-bold text-on-surface mt-1">2,451</p>
-            </div>
+        <div className="md:col-span-12 grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="bg-surface-container-lowest p-6 rounded-2xl border border-outline-variant/30 shadow-[0_1px_3px_rgba(0,0,0,0.05)]">
+            <span className="text-label-md text-on-surface-variant uppercase tracking-wider block mb-2">Total Activity Logs</span>
+            <span className="text-display-sm font-semibold text-on-surface">{totalEntries}</span>
           </div>
-          <div className="bg-surface-container-lowest rounded-xl p-6 border border-outline-variant/30 shadow-[0px_1px_3px_rgba(0,0,0,0.05)] flex items-center gap-4">
-            <div className="w-12 h-12 rounded-full bg-error/10 flex items-center justify-center text-error">
-              <span className="material-symbols-outlined">error</span>
-            </div>
-            <div>
-              <p className="font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">
-                Failed Messages
-              </p>
-              <p className="font-headline-md text-headline-md font-bold text-on-surface mt-1">12</p>
-            </div>
+          <div className="bg-surface-container-lowest p-6 rounded-2xl border border-outline-variant/30 shadow-[0_1px_3px_rgba(0,0,0,0.05)]">
+            <span className="text-label-md text-on-surface-variant uppercase tracking-wider block mb-2 flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-emerald-500"></span> Deliveries Sent
+            </span>
+            <span className="text-headline-lg font-semibold text-on-surface">{logs.filter(l => l.status === 'sent').length}</span>
           </div>
-          <div className="bg-surface-container-lowest rounded-xl p-6 border border-outline-variant/30 shadow-[0px_1px_3px_rgba(0,0,0,0.05)] flex items-center gap-4">
-            <div className="w-12 h-12 rounded-full bg-tertiary/10 flex items-center justify-center text-tertiary">
-              <span className="material-symbols-outlined">pending</span>
-            </div>
-            <div>
-              <p className="font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">
-                Pending in Queue
-              </p>
-              <p className="font-headline-md text-headline-md font-bold text-on-surface mt-1">45</p>
-            </div>
+          <div className="bg-surface-container-lowest p-6 rounded-2xl border border-outline-variant/30 shadow-[0_1px_3px_rgba(0,0,0,0.05)]">
+            <span className="text-label-md text-on-surface-variant uppercase tracking-wider block mb-2 flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-error"></span> Errors
+            </span>
+            <span className="text-headline-lg font-semibold text-error">{logs.filter(l => l.status === 'failed').length}</span>
           </div>
         </div>
 
-        {/* Main Data Table Area */}
-        <div className="col-span-1 md:col-span-12 bg-surface-container-lowest rounded-xl border border-outline-variant/30 shadow-[0px_1px_3px_rgba(0,0,0,0.05)] overflow-hidden flex flex-col">
-          {/* Table Header Controls (Search etc) */}
-          <div className="p-4 border-b border-outline-variant/30 bg-surface-container-lowest flex justify-between items-center shrink-0">
-            <div className="relative w-full max-w-md">
-              <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant">
-                search
-              </span>
-              <input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 rounded-lg border border-outline-variant/50 focus:border-primary focus:ring-1 focus:ring-primary bg-surface font-body-md text-body-md text-on-surface outline-none transition-all animate-none"
-                placeholder="Search by name, number, or error..."
-                type="text"
-              />
-            </div>
-            <div className="hidden sm:flex items-center gap-2 text-on-surface-variant font-label-md text-label-md shrink-0">
-              <span className="material-symbols-outlined text-[18px]">calendar_month</span>
-              <span>Last 24 Hours</span>
+        {/* Logs Table Card */}
+        <div className="md:col-span-12 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-[0_1px_3px_rgba(0,0,0,0.05)] overflow-hidden flex flex-col">
+          {/* Controls Bar */}
+          <div className="p-4 border-b border-outline-variant/30 flex flex-col sm:flex-row sm:items-center justify-between gap-md bg-surface-bright">
+            <div className="flex flex-wrap items-center gap-sm">
+              <div className="relative">
+                <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant">
+                  search
+                </span>
+                <input
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setPage(1);
+                  }}
+                  className="pl-10 pr-4 py-2 bg-surface rounded-lg border border-outline-variant/50 focus:border-primary focus:ring-1 focus:ring-primary w-full md:w-64 font-body-md text-body-md text-on-surface outline-none transition-shadow"
+                  placeholder="Search logs..."
+                  type="text"
+                />
+              </div>
+
+              {/* Campaign Filter Dropdown */}
+              <div className="flex items-center gap-xs">
+                <span className="text-xs text-on-surface-variant font-medium">Campaign:</span>
+                <select
+                  value={selectedCampaignId}
+                  onChange={(e) => {
+                    setSelectedCampaignId(e.target.value);
+                    setPage(1);
+                  }}
+                  className="bg-surface border border-outline-variant/50 rounded-lg px-sm py-2 font-body-md text-body-md text-on-surface outline-none focus:border-primary"
+                >
+                  <option value="all">All Campaigns</option>
+                  <option value="none">No Campaign (Unassigned)</option>
+                  {campaigns.map(c => (
+                    <option key={c.id} value={c.id}>{c.campaign_code} - {c.campaign_name}</option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 
-          {/* Table */}
-          <div className="overflow-x-auto flex-grow">
-            <table className="w-full text-left border-collapse min-w-[800px]">
+          {/* Table Container */}
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="bg-surface-container text-on-surface-variant font-label-md text-label-md uppercase tracking-wider">
-                  <th className="px-6 py-4 font-medium">Recipient</th>
-                  <th className="px-6 py-4 font-medium">Time (UTC)</th>
-                  <th className="px-6 py-4 font-medium">Status</th>
-                  <th className="px-6 py-4 font-medium">Type</th>
-                  <th className="px-6 py-4 font-medium">Details / Error</th>
-                  <th className="px-6 py-4 font-medium text-right">Action</th>
+                <tr className="border-b border-outline-variant/30 bg-surface-bright font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">
+                  <th className="p-4 font-medium">Recipient</th>
+                  <th className="p-4 font-medium">Phone Number</th>
+                  <th className="p-4 font-medium">Event Type</th>
+                  <th className="p-4 font-medium">Status</th>
+                  <th className="p-4 font-medium">Time (Local)</th>
+                  <th className="p-4 font-medium">Details</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-outline-variant/20 font-body-md text-body-md bg-surface-container-lowest">
-                {filteredLogs.map((log) => {
-                  const initials = log.name
-                    .split(' ')
-                    .map((n) => n[0])
-                    .join('')
-                    .substring(0, 2)
-                    .toUpperCase();
-                  
-                  const isSystem = log.phone === 'Internal';
-
-                  return (
-                    <tr
-                      key={log.id}
-                      className={`hover:bg-surface-container-low transition-colors group ${
-                        isSystem ? 'bg-surface-container-highest/20' : ''
-                      }`}
-                    >
-                      <td className="px-6 py-3">
-                        <div className="flex items-center gap-3">
-                          {isSystem ? (
-                            <div className="w-8 h-8 rounded-full bg-surface-variant text-on-surface-variant flex items-center justify-center">
-                              <span className="material-symbols-outlined text-[18px]">
-                                settings_system_daydream
-                              </span>
-                            </div>
-                          ) : (
-                            <div className="w-8 h-8 rounded-full bg-primary-container/20 text-on-primary-container flex items-center justify-center font-title-md text-title-md font-bold">
-                              {initials}
-                            </div>
-                          )}
-                          <div>
-                            <div className="font-medium text-on-surface">{log.name}</div>
-                            {!isSystem && (
-                              <div className="text-on-surface-variant font-label-md text-label-md">
-                                {log.phone}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-6 py-3 text-on-surface-variant whitespace-nowrap">
-                        {log.createdAt}
-                      </td>
-                      <td className="px-6 py-3">
-                        <StatusBadge status={log.status} />
-                      </td>
-                      <td className="px-6 py-3 text-on-surface-variant">{log.type}</td>
-                      <td
-                        className={`px-6 py-3 truncate max-w-[200px] ${
-                          log.status === 'failed' ? 'text-error font-medium' : 'text-on-surface-variant'
-                        }`}
-                        title={log.reason || '-'}
-                      >
-                        {log.reason || '-'}
-                      </td>
-                      <td className="px-6 py-3 text-right">
-                        <button
-                          onClick={() => alert(`Log Details:\nName: ${log.name}\nSource: ${log.type}\nStatus: ${log.status}\nDetails: ${log.reason || 'N/A'}`)}
-                          className="text-on-surface-variant hover:text-primary transition-colors opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-surface-container cursor-pointer"
-                        >
-                          <span className="material-symbols-outlined text-[20px]">visibility</span>
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-                {filteredLogs.length === 0 && (
+              <tbody className="font-body-md text-body-md text-on-surface divide-y divide-outline-variant/20">
+                {logs.map((log) => (
+                  <tr key={log.id} className="hover:bg-surface-container-lowest/50 transition-colors">
+                    <td className="p-4 font-medium">{log.name}</td>
+                    <td className="p-4 font-mono text-sm text-on-surface-variant">{log.phone}</td>
+                    <td className="p-4 text-on-surface-variant">{log.type}</td>
+                    <td className="p-4">
+                      <StatusBadge status={(log.status as string) === 'info' ? 'Default' : (log.status as string) === 'warning' ? 'Warning' : log.status === 'failed' ? 'Error' : 'Live'} label={log.status} />
+                    </td>
+                    <td className="p-4 text-on-surface-variant">{log.createdAt}</td>
+                    <td className="p-4 text-on-surface-variant font-body-sm text-body-sm">{log.reason}</td>
+                  </tr>
+                ))}
+                {logs.length === 0 && (
                   <tr>
                     <td colSpan={6} className="py-xl text-center text-on-surface-variant">
-                      No matching log items found.
+                      No logs found.
                     </td>
                   </tr>
                 )}
@@ -227,29 +177,33 @@ export const Logs: React.FC = () => {
             </table>
           </div>
 
-          {/* Pagination Footer */}
-          <div className="p-4 border-t border-outline-variant/30 bg-surface-container-lowest flex items-center justify-between mt-auto shrink-0">
-            <span className="text-on-surface-variant font-body-md text-body-md">
-              Showing {totalEntries > 0 ? (page - 1) * 20 + 1 : 0} to {Math.min(page * 20, totalEntries)} of {totalEntries} entries
-            </span>
-            <div className="flex items-center gap-2">
-              <button 
-                className="p-1 rounded hover:bg-surface-container text-on-surface-variant disabled:opacity-50 cursor-pointer" 
-                disabled={page <= 1}
-                onClick={() => setPage(p => p - 1)}
-              >
-                <span className="material-symbols-outlined">chevron_left</span>
-              </button>
-              <span className="px-3 font-medium text-on-surface">Page {page} of {Math.ceil(totalEntries / 20) || 1}</span>
-              <button 
-                className="p-1 rounded hover:bg-surface-container text-on-surface-variant disabled:opacity-50 cursor-pointer" 
-                disabled={page >= (Math.ceil(totalEntries / 20) || 1)}
-                onClick={() => setPage(p => p + 1)}
-              >
-                <span className="material-symbols-outlined">chevron_right</span>
-              </button>
+          {/* Pagination */}
+          {totalEntries > 50 && (
+            <div className="p-4 border-t border-outline-variant/30 flex items-center justify-between bg-surface-bright">
+              <span className="font-body-md text-body-md text-on-surface-variant">
+                Showing {(page - 1) * 50 + 1} to {Math.min(page * 50, totalEntries)} of {totalEntries} entries
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => handlePageChange(page - 1)}
+                  disabled={page === 1}
+                  className="p-1 rounded text-on-surface-variant hover:bg-surface-container disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  <span className="material-symbols-outlined">chevron_left</span>
+                </button>
+                <span className="text-sm font-medium text-on-surface px-md">
+                  Page {page} of {Math.ceil(totalEntries / 50)}
+                </span>
+                <button
+                  onClick={() => handlePageChange(page + 1)}
+                  disabled={page >= Math.ceil(totalEntries / 50)}
+                  className="p-1 rounded text-on-surface-variant hover:bg-surface-container transition-colors cursor-pointer"
+                >
+                  <span className="material-symbols-outlined">chevron_right</span>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </div>

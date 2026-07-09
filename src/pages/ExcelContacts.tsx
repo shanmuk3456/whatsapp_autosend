@@ -3,19 +3,24 @@ import { useApp } from '../contexts/AppContext';
 import { Card, Button, StatusBadge } from '../components/UI';
 
 export const ExcelContacts: React.FC = () => {
-  const { contacts, uploadExcel, isRequestPending } = useApp();
+  const { contacts, uploadExcel, isRequestPending, activeExcel, refreshActiveExcel, refreshContacts } = useApp();
   const [searchQuery, setSearchQuery] = useState('');
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const filteredContacts = contacts.filter((c) => {
+  React.useEffect(() => {
+    refreshActiveExcel();
+    refreshContacts();
+  }, [refreshActiveExcel, refreshContacts]);
+
+  const filteredContacts = contacts ? contacts.filter((c) => {
     const query = searchQuery.toLowerCase();
     return (
       c.name.toLowerCase().includes(query) ||
       c.phone.toLowerCase().includes(query) ||
       (c.email && c.email.toLowerCase().includes(query))
     );
-  });
+  }) : [];
 
   const handleUploadExcel = () => {
     fileInputRef.current?.click();
@@ -77,13 +82,15 @@ export const ExcelContacts: React.FC = () => {
             <div className="space-y-4">
               <div>
                 <p className="text-xs text-on-surface-variant uppercase tracking-wider mb-1">File Name</p>
-                <p className="font-medium text-on-surface truncate" title="Q3_Marketing_Leads_v2.xlsx">
-                  Q3_Marketing_Leads_v2.xlsx
+                <p className="font-medium text-on-surface truncate" title={activeExcel?.filename || 'No Active File'}>
+                  {activeExcel?.filename || 'No Active File'}
                 </p>
               </div>
               <div>
                 <p className="text-xs text-on-surface-variant uppercase tracking-wider mb-1">Last Synced</p>
-                <p className="text-on-surface font-medium">Today, 09:42 AM</p>
+                <p className="text-on-surface font-medium">
+                  {activeExcel ? new Date(activeExcel.uploaded_at).toLocaleString() : 'Never'}
+                </p>
               </div>
               <div className="pt-4 border-t border-outline-variant/30 flex justify-between items-end">
                 <div>
@@ -91,7 +98,7 @@ export const ExcelContacts: React.FC = () => {
                     Total Contacts
                   </p>
                   <p className="font-display-lg text-display-lg text-primary leading-none">
-                    {contacts.length + 1244}
+                    {activeExcel?.total_contacts || 0}
                   </p>
                 </div>
               </div>
@@ -105,19 +112,19 @@ export const ExcelContacts: React.FC = () => {
                 <span className="text-sm text-on-surface-variant flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-primary block"></span> Valid Numbers
                 </span>
-                <span className="font-medium">1,204</span>
+                <span className="font-medium">{activeExcel?.valid_contacts || 0}</span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-sm text-on-surface-variant flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-error block"></span> Invalid Format
                 </span>
-                <span className="font-medium text-error">44</span>
+                <span className="font-medium text-error">{activeExcel?.invalid_contacts || 0}</span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-sm text-on-surface-variant flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-secondary-container block"></span> Duplicates
                 </span>
-                <span className="font-medium text-on-surface-variant">12</span>
+                <span className="font-medium text-on-surface-variant">{activeExcel?.duplicates || 0}</span>
               </div>
             </div>
           </Card>

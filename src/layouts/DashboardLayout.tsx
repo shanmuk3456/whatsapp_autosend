@@ -13,6 +13,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
 
   const navItems = [
     { label: 'Dashboard', icon: 'dashboard', href: '/' },
+    { label: 'Campaigns', icon: 'campaign', href: '/campaigns' },
     { label: 'Google Sheet', icon: 'table_chart', href: '/sheet' },
     { label: 'Excel Contacts', icon: 'contact_page', href: '/excel' },
     { label: 'Voice Broadcast', icon: 'mic', href: '/voice' },
@@ -24,6 +25,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
   const getPageTitle = () => {
     switch (location.pathname) {
       case '/': return 'Dashboard Overview';
+      case '/campaigns': return 'Campaigns Management';
       case '/sheet': return 'Google Sheet Integration';
       case '/excel': return 'Excel Contacts';
       case '/voice': return 'Voice Broadcast';

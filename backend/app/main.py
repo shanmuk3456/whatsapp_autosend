@@ -2,47 +2,49 @@ import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from datetime import datetime, timedelta
 from app.database import engine, Base, SessionLocal
 from app.models.settings import SystemSettings, GoogleSheetConfiguration
 from app.models.files import ExcelFiles, VoiceFiles
-from app.routers import health, admin, worker
-from app.services.queue_generator import QueueGenerator
+from app.models.queue import Queue
+from app.models.logs import Logs
+from app.models.campaign import Campaign
+from app.models.reminder_history import ReminderHistory
+from app.routers import health, admin, worker, campaigns
+from app.services.sheet_processor import SheetProcessor
+from app.services.excel_processor import ExcelProcessor
+from app.services.queue_generator import parse_balance
+from app.utils.campaign_utils import update_campaign_stats, execute_campaign_scheduler_cycle
 
 async def auto_queue_scheduler():
     """
-    Background loop to run automatic queue generation every configured interval
+    Background loop checking active campaigns and running scheduler cycles based on SystemSettings frequency.
     """
-    # Sleep to allow application bootstrap
     await asyncio.sleep(10)
-    prereqs_missing_warned = False
     while True:
         db = SessionLocal()
-        interval_hours = 6
+        sleep_minutes = 5
         try:
             settings_row = db.query(SystemSettings).first()
-            if settings_row and settings_row.queue_gen_interval:
-                interval_hours = settings_row.queue_gen_interval
-                
-            # Verify prerequisites quietly first
-            sheet_config = db.query(GoogleSheetConfiguration).first()
-            active_excel = db.query(ExcelFiles).filter(ExcelFiles.is_active == True).first()
-            active_voice = db.query(VoiceFiles).filter(VoiceFiles.is_active == True).first()
+            if settings_row and settings_row.scheduler_frequency_minutes:
+                sleep_minutes = settings_row.scheduler_frequency_minutes
+
+            # Retrieve active campaigns
+            active_states = ["Running", "Waiting", "GeneratingQueue", "Dispatching", "CheckingPayments"]
+            active_campaigns = db.query(Campaign).filter(Campaign.status.in_(active_states)).all()
             
-            if not sheet_config or not active_excel or not active_voice:
-                if not prereqs_missing_warned:
-                    print("Info: Automatic queue generation skipped quietly because prerequisite configurations are missing (Google Sheet, Excel, or Voice file not configured yet).")
-                    prereqs_missing_warned = True
-            else:
-                prereqs_missing_warned = False
-                print("Running automatic queue generation job...")
-                await QueueGenerator.generate(db, trigger_type="automatic")
+            for campaign in active_campaigns:
+                try:
+                    await execute_campaign_scheduler_cycle(campaign.id, db)
+                except Exception as ex:
+                    print(f"Failed scheduler cycle run for Campaign ID {campaign.id}: {ex}")
+                    
         except Exception as e:
-            print(f"Automatic queue generation run failed: {str(e)}")
+            print(f"Error in background scheduler loop: {e}")
         finally:
             db.close()
             
-        # Sleep for configured interval (seconds)
-        await asyncio.sleep(interval_hours * 3600)
+        await asyncio.sleep(sleep_minutes * 60)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -52,14 +54,24 @@ async def lifespan(app: FastAPI):
     # Seed default settings if not exists
     db = SessionLocal()
     try:
-        if not db.query(SystemSettings).first():
+        existing_settings = db.query(SystemSettings).first()
+        if not existing_settings:
             default_settings = SystemSettings(
                 backend_url="http://localhost:8000",
                 polling_interval=15,
                 app_version="v2.4.1 (Stable Release)",
-                queue_gen_interval=6
+                queue_gen_interval=6,
+                reminder_interval_hours=6,
+                max_reminder_count=4,
+                enable_automatic_repeat=True,
+                stop_after_payment=True,
+                auto_disable_completed_campaign=True,
+                scheduler_frequency_minutes=5
             )
             db.add(default_settings)
+        else:
+            if existing_settings.scheduler_frequency_minutes is None:
+                existing_settings.scheduler_frequency_minutes = 5
             
         if not db.query(GoogleSheetConfiguration).first():
             default_sheet = GoogleSheetConfiguration(
@@ -103,6 +115,7 @@ app.add_middleware(
 app.include_router(health.router)
 app.include_router(admin.router)
 app.include_router(worker.router)
+app.include_router(campaigns.router)
 
 @app.get("/")
 def read_root():

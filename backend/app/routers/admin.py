@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Header, UploadFile, File, Form
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 import os
 import datetime
@@ -11,6 +12,8 @@ from app.models.files import ExcelFiles, VoiceFiles
 from app.models.queue import Queue
 from app.models.logs import Logs
 from app.models.history import QueueGenerationHistory
+from app.models.campaign import Campaign
+from app.models.campaign_recipient import CampaignRecipient
 from app.schemas.statistics import DashboardSummaryResponse
 from app.schemas.settings import SystemSettingsResponse, GoogleSheetConfigurationResponse, GoogleSheetConfigurationUpdate
 from app.schemas.queue import QueueItemResponse
@@ -53,6 +56,66 @@ def get_dashboard_summary(db: Session = Depends(get_db)):
     
     last_run = db.query(QueueGenerationHistory).filter(QueueGenerationHistory.status == "success").order_by(QueueGenerationHistory.completed_at.desc()).first()
     last_gen_str = last_run.completed_at.isoformat() + "Z" if last_run else None
+
+    # Campaign status & statistics calculations
+    active_campaign = db.query(Campaign).filter(
+        Campaign.status.in_(["Running", "Paused", "Waiting", "Dispatching", "GeneratingQueue", "CheckingPayments"])
+    ).first()
+    
+    # If no active campaign, get the latest campaign
+    if not active_campaign:
+        active_campaign = db.query(Campaign).order_by(Campaign.id.desc()).first()
+        
+    campaign_name = None
+    campaign_status = "idle"
+    total_panchayats = 0
+    completed_panchayats = 0
+    pending_panchayats = 0
+    reminder_count = 0
+    last_sent_str = None
+    next_time_str = None
+    remaining_time = "--"
+    
+    if active_campaign:
+        campaign_name = f"{active_campaign.campaign_code} - {active_campaign.campaign_name}"
+        campaign_status = active_campaign.status
+        
+        total_panchayats = db.query(CampaignRecipient).filter(CampaignRecipient.campaign_id == active_campaign.id).count()
+        completed_panchayats = db.query(CampaignRecipient).filter(
+            CampaignRecipient.campaign_id == active_campaign.id,
+            CampaignRecipient.status.in_(["Paid", "Completed"])
+        ).count()
+        pending_panchayats = total_panchayats - completed_panchayats
+        
+        reminder_count = db.query(func.max(CampaignRecipient.last_reminder_number)).filter(
+            CampaignRecipient.campaign_id == active_campaign.id
+        ).scalar() or 0
+        
+        last_sent_dt = db.query(func.max(CampaignRecipient.last_reminder_time)).filter(
+            CampaignRecipient.campaign_id == active_campaign.id
+        ).scalar()
+        if not last_sent_dt:
+            last_sent_dt = active_campaign.last_scheduler_run
+        last_sent_str = last_sent_dt.isoformat() + "Z" if last_sent_dt else None
+        
+        next_time_dt = db.query(func.min(CampaignRecipient.next_reminder_time)).filter(
+            CampaignRecipient.campaign_id == active_campaign.id,
+            CampaignRecipient.status == "Waiting",
+            CampaignRecipient.next_reminder_time != None
+        ).scalar()
+        next_time_str = next_time_dt.isoformat() + "Z" if next_time_dt else None
+        
+        if next_time_dt:
+            diff = next_time_dt - datetime.datetime.utcnow()
+            if diff.total_seconds() <= 0:
+                remaining_time = "NOW"
+            else:
+                h = int(diff.total_seconds() // 3600)
+                m = int((diff.total_seconds() % 3600) // 60)
+                remaining_time = f"{h}h {m}m"
+                
+    auto_repeat = settings_row.enable_automatic_repeat if settings_row else True
+    scheduler_status = "Active" if auto_repeat else "Disabled"
     
     return DashboardSummaryResponse(
         backendStatus="online",
@@ -62,7 +125,17 @@ def get_dashboard_summary(db: Session = Depends(get_db)):
         failedMessages=failed_today,
         currentVoice=voice_name,
         currentGoogleSheet=sheet_name,
-        lastQueueGeneration=last_gen_str
+        lastQueueGeneration=last_gen_str,
+        campaignName=campaign_name,
+        campaignStatus=campaign_status,
+        totalPanchayats=total_panchayats,
+        completedPanchayats=completed_panchayats,
+        pendingPanchayats=pending_panchayats,
+        reminderCount=reminder_count,
+        lastReminderSent=last_sent_str,
+        nextReminderTime=next_time_str,
+        remainingTime=remaining_time,
+        automaticSchedulerStatus=scheduler_status
     )
 
 @router.post("/excel/upload")
@@ -221,11 +294,12 @@ async def configure_sheet(
 
 @router.post("/queue/generate")
 async def manual_generate_queue(
+    campaign_id: Optional[int] = None,
     db: Session = Depends(get_db),
     api_key: str = Depends(verify_api_key)
 ):
     try:
-        result = await QueueGenerator.generate(db, trigger_type="manual")
+        result = await QueueGenerator.generate(db, trigger_type="manual", campaign_id=campaign_id)
         return result
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -278,12 +352,16 @@ def clear_queue(
 def get_logs(
     page: int = 1,
     search: Optional[str] = None,
+    campaign_id: Optional[int] = None,
     db: Session = Depends(get_db)
 ):
     limit = 50
     offset = (page - 1) * limit
     
     query = db.query(Logs)
+    if campaign_id is not None:
+        query = query.filter(Logs.campaign_id == campaign_id)
+        
     if search:
         query = query.filter(
             Logs.recipient_name.like(f"%{search}%") | 
@@ -311,6 +389,26 @@ def get_logs(
         
     return LogHistoryResponse(data=data, totalEntries=total)
 
+@router.get("/settings", response_model=SystemSettingsResponse)
+def get_settings(db: Session = Depends(get_db)):
+    settings_row = db.query(SystemSettings).first()
+    if not settings_row:
+        settings_row = SystemSettings(
+            backend_url="http://localhost:8000",
+            polling_interval=15,
+            app_version="v2.4.1 (Stable Release)",
+            queue_gen_interval=6,
+            reminder_interval_hours=6,
+            max_reminder_count=4,
+            enable_automatic_repeat=True,
+            stop_after_payment=True,
+            auto_disable_completed_campaign=True
+        )
+        db.add(settings_row)
+        db.commit()
+        db.refresh(settings_row)
+    return settings_row
+
 @router.post("/settings")
 def update_settings(
     settings_payload: SystemSettingsResponse,
@@ -323,13 +421,23 @@ def update_settings(
         settings_row = SystemSettings(
             backend_url=settings_payload.backend_url,
             polling_interval=settings_payload.polling_interval,
-            queue_gen_interval=settings_payload.queue_gen_interval or 6
+            queue_gen_interval=settings_payload.queue_gen_interval or 6,
+            reminder_interval_hours=settings_payload.reminder_interval_hours if settings_payload.reminder_interval_hours is not None else 6,
+            max_reminder_count=settings_payload.max_reminder_count if settings_payload.max_reminder_count is not None else 4,
+            enable_automatic_repeat=settings_payload.enable_automatic_repeat if settings_payload.enable_automatic_repeat is not None else True,
+            stop_after_payment=settings_payload.stop_after_payment if settings_payload.stop_after_payment is not None else True,
+            auto_disable_completed_campaign=settings_payload.auto_disable_completed_campaign if settings_payload.auto_disable_completed_campaign is not None else True
         )
         db.add(settings_row)
     else:
         settings_row.backend_url = settings_payload.backend_url
         settings_row.polling_interval = settings_payload.polling_interval
         settings_row.queue_gen_interval = settings_payload.queue_gen_interval or 6
+        settings_row.reminder_interval_hours = settings_payload.reminder_interval_hours if settings_payload.reminder_interval_hours is not None else 6
+        settings_row.max_reminder_count = settings_payload.max_reminder_count if settings_payload.max_reminder_count is not None else 4
+        settings_row.enable_automatic_repeat = settings_payload.enable_automatic_repeat if settings_payload.enable_automatic_repeat is not None else True
+        settings_row.stop_after_payment = settings_payload.stop_after_payment if settings_payload.stop_after_payment is not None else True
+        settings_row.auto_disable_completed_campaign = settings_payload.auto_disable_completed_campaign if settings_payload.auto_disable_completed_campaign is not None else True
         
     log = Logs(
         recipient_name="System Admin settings",
@@ -341,3 +449,224 @@ def update_settings(
     db.add(log)
     db.commit()
     return {"status": "saved"}
+
+@router.post("/campaign/pause")
+def pause_campaign(db: Session = Depends(get_db), api_key: str = Depends(verify_api_key)):
+    # Update campaign_status to paused for all active queue items
+    db.query(Queue).filter(Queue.campaign_status == "active").update({Queue.campaign_status: "paused"})
+    
+    log = Logs(
+        recipient_name="System",
+        phone_number="Internal",
+        status="info",
+        event_type="Campaign Management",
+        details="Campaign paused by administrator"
+    )
+    db.add(log)
+    db.commit()
+    return {"status": "paused"}
+
+@router.post("/campaign/resume")
+def resume_campaign(db: Session = Depends(get_db), api_key: str = Depends(verify_api_key)):
+    settings_row = db.query(SystemSettings).first()
+    interval_hours = settings_row.reminder_interval_hours if settings_row else 6
+    
+    # Resume paused campaigns: set status to active and shift next_reminder_time to NOW + interval
+    paused_items = db.query(Queue).filter(Queue.campaign_status == "paused").all()
+    for item in paused_items:
+        item.campaign_status = "active"
+        item.next_reminder_time = datetime.datetime.utcnow() + datetime.timedelta(hours=interval_hours)
+        
+    log = Logs(
+        recipient_name="System",
+        phone_number="Internal",
+        status="info",
+        event_type="Campaign Management",
+        details="Campaign resumed by administrator"
+    )
+    db.add(log)
+    db.commit()
+    return {"status": "active"}
+
+@router.post("/campaign/stop")
+def stop_campaign(db: Session = Depends(get_db), api_key: str = Depends(verify_api_key)):
+    # Update status to stopped, and clear pending queue dispatches
+    db.query(Queue).filter(Queue.campaign_status.in_(["active", "paused"])).update({
+        Queue.campaign_status: "stopped",
+        Queue.stopped_by: "Admin"
+    }, synchronize_session=False)
+    
+    # Cancel future/pending dispatches
+    db.query(Queue).filter(Queue.status == "pending").update({Queue.status: "skipped"})
+    
+    log = Logs(
+        recipient_name="System",
+        phone_number="Internal",
+        status="info",
+        event_type="Campaign Management",
+        details="Campaign stopped by administrator"
+    )
+    db.add(log)
+    db.commit()
+    return {"status": "stopped"}
+
+@router.get("/excel/active")
+def get_active_excel(db: Session = Depends(get_db)):
+    active_excel = db.query(ExcelFiles).filter(ExcelFiles.is_active == True).first()
+    if not active_excel:
+        return None
+    
+    try:
+        index, total, duplicates = ExcelProcessor.load_contacts_index(active_excel.filepath)
+        valid_count = sum(1 for p in index.values() if ExcelProcessor.validate_phone(p))
+        invalid_count = total - valid_count
+        return {
+            "id": active_excel.id,
+            "filename": active_excel.filename,
+            "uploaded_at": active_excel.uploaded_at.isoformat() + "Z",
+            "filesize": active_excel.filesize,
+            "total_contacts": total,
+            "valid_contacts": valid_count,
+            "invalid_contacts": invalid_count,
+            "duplicates": duplicates
+        }
+    except Exception:
+        return {
+            "id": active_excel.id,
+            "filename": active_excel.filename,
+            "uploaded_at": active_excel.uploaded_at.isoformat() + "Z",
+            "filesize": active_excel.filesize,
+            "total_contacts": active_excel.total_contacts,
+            "valid_contacts": active_excel.total_contacts,
+            "invalid_contacts": 0,
+            "duplicates": 0
+        }
+
+@router.get("/excel/contacts")
+def get_excel_contacts(db: Session = Depends(get_db)):
+    import re
+    active_excel = db.query(ExcelFiles).filter(ExcelFiles.is_active == True).first()
+    if not active_excel:
+        return []
+        
+    try:
+        import pandas as pd
+        df = pd.read_excel(active_excel.filepath)
+        raw_columns = list(df.columns)
+        normalized_columns = [str(col).strip().lower() for col in df.columns]
+        
+        target_name_norm = settings.SECRETARY_NAME_COLUMN.strip().lower()
+        target_phone_norm = settings.SECRETARY_PHONE_COLUMN.strip().lower()
+        
+        name_col_idx = -1
+        phone_col_idx = -1
+        
+        for idx, col_norm in enumerate(normalized_columns):
+            if col_norm == target_name_norm:
+                name_col_idx = idx
+                break
+        if name_col_idx == -1:
+            for idx, col_norm in enumerate(normalized_columns):
+                if "grampanchayat" in col_norm or ("panchayat" in col_norm and "name" in col_norm) or "gpname" in col_norm:
+                    name_col_idx = idx
+                    break
+        if name_col_idx == -1:
+            for idx, col_norm in enumerate(normalized_columns):
+                if "panchayat" in col_norm or "name" in col_norm:
+                    name_col_idx = idx
+                    break
+                    
+        for idx, col_norm in enumerate(normalized_columns):
+            if col_norm == target_phone_norm:
+                phone_col_idx = idx
+                break
+        if phone_col_idx == -1:
+            for idx, col_norm in enumerate(normalized_columns):
+                if "phone" in col_norm or "mobile" in col_norm or "contact" in col_norm or "number" in col_norm:
+                    phone_col_idx = idx
+                    break
+                    
+        if name_col_idx == -1 or phone_col_idx == -1:
+            return []
+            
+        name_col = raw_columns[name_col_idx]
+        phone_col = raw_columns[phone_col_idx]
+        
+        contacts_list = []
+        for _, row in df.iterrows():
+            name_val = str(row[name_col]).strip()
+            phone_val = str(row[phone_col]).strip()
+            
+            if not name_val or name_val.lower() == "nan" or not phone_val or phone_val.lower() == "nan":
+                continue
+                
+            if phone_val.endswith(".0"):
+                phone_val = phone_val[:-2]
+            phone_val = re.sub(r"[\s\-\(\)]", "", phone_val)
+            
+            is_valid = ExcelProcessor.validate_phone(phone_val)
+            
+            contacts_list.append({
+                "name": name_val,
+                "phone": phone_val,
+                "variables": [f"GP: {name_val}"],
+                "status": "Valid" if is_valid else "Invalid"
+            })
+        return contacts_list
+    except Exception as e:
+        print(f"Failed to read contacts: {e}")
+        return []
+
+@router.get("/voice/active")
+def get_active_voice(db: Session = Depends(get_db)):
+    active_voice = db.query(VoiceFiles).filter(VoiceFiles.is_active == True).first()
+    if not active_voice:
+        return None
+    return {
+        "id": active_voice.id,
+        "filename": active_voice.filename,
+        "uploaded_at": active_voice.uploaded_at.isoformat() + "Z",
+        "filesize": active_voice.filesize,
+        "duration": active_voice.duration,
+        "is_active": active_voice.is_active
+    }
+
+@router.get("/sheet/config")
+async def get_sheet_config(db: Session = Depends(get_db)):
+    from app.services.queue_generator import parse_balance
+    sheet_config = db.query(GoogleSheetConfiguration).first()
+    if not sheet_config:
+        return None
+    try:
+        rows = await SheetProcessor.fetch_and_parse(sheet_config.spreadsheet_url, sheet_config.sheet_name)
+        total_rows = len(rows)
+        pending_payments = 0
+        paid_records = 0
+        for item in rows:
+            bal = parse_balance(item["balance_amount"])
+            if bal is not None and bal == 0.0:
+                paid_records += 1
+            else:
+                pending_payments += 1
+                
+        return {
+            "id": sheet_config.id,
+            "spreadsheet_url": sheet_config.spreadsheet_url,
+            "sheet_name": sheet_config.sheet_name,
+            "status": sheet_config.status,
+            "last_checked": sheet_config.last_checked.isoformat() + "Z" if sheet_config.last_checked else "Never",
+            "total_rows": total_rows,
+            "pending_payments": pending_payments,
+            "paid_records": paid_records
+        }
+    except Exception:
+        return {
+            "id": sheet_config.id,
+            "spreadsheet_url": sheet_config.spreadsheet_url,
+            "sheet_name": sheet_config.sheet_name,
+            "status": sheet_config.status,
+            "last_checked": sheet_config.last_checked.isoformat() + "Z" if sheet_config.last_checked else "Never",
+            "total_rows": 0,
+            "pending_payments": 0,
+            "paid_records": 0
+        }

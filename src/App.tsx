@@ -7,6 +7,7 @@ import { DashboardLayout } from './layouts/DashboardLayout';
 
 // Import Pages
 import { Dashboard } from './pages/Dashboard';
+import { Campaigns } from './pages/Campaigns';
 import { GoogleSheet } from './pages/GoogleSheet';
 import { ExcelContacts } from './pages/ExcelContacts';
 import { VoiceBroadcast } from './pages/VoiceBroadcast';
@@ -33,6 +34,7 @@ export const App: React.FC = () => {
             <DashboardLayout>
               <Routes>
                 <Route path="/" element={<Dashboard />} />
+                <Route path="/campaigns" element={<Campaigns />} />
                 <Route path="/sheet" element={<GoogleSheet />} />
                 <Route path="/excel" element={<ExcelContacts />} />
                 <Route path="/voice" element={<VoiceBroadcast />} />

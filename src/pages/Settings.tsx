@@ -10,7 +10,16 @@ const settingsSchema = z.object({
   pollingInterval: z.number()
     .min(5, 'Polling interval must be at least 5 seconds')
     .max(300, 'Polling interval cannot exceed 300 seconds'),
-  googleSheetUrl: z.string().url('Currently configured Google Sheet URL must be a valid URL'),
+  googleSheetUrl: z.string().optional().or(z.literal('')),
+  reminderIntervalHours: z.number()
+    .min(1, 'Reminder interval must be at least 1 hour')
+    .max(168, 'Reminder interval cannot exceed 1 week'),
+  maxReminderCount: z.number()
+    .min(1, 'Max reminder count must be at least 1')
+    .max(20, 'Max reminder count cannot exceed 20'),
+  enableAutomaticRepeat: z.boolean(),
+  stopAfterPayment: z.boolean(),
+  autoDisableCompletedCampaign: z.boolean(),
 });
 
 type SettingsFormValues = z.infer<typeof settingsSchema>;
@@ -32,7 +41,12 @@ export const Settings: React.FC = () => {
     defaultValues: {
       backendUrl: settings.backendUrl,
       pollingInterval: settings.pollingInterval,
-      googleSheetUrl: settings.googleSheetUrl,
+      googleSheetUrl: settings.googleSheetUrl || '',
+      reminderIntervalHours: settings.reminderIntervalHours ?? 6,
+      maxReminderCount: settings.maxReminderCount ?? 4,
+      enableAutomaticRepeat: settings.enableAutomaticRepeat ?? true,
+      stopAfterPayment: settings.stopAfterPayment ?? true,
+      autoDisableCompletedCampaign: settings.autoDisableCompletedCampaign ?? true,
     },
   });
 
@@ -44,8 +58,13 @@ export const Settings: React.FC = () => {
       await updateSettings({
         backendUrl: data.backendUrl,
         pollingInterval: data.pollingInterval,
-        googleSheetUrl: data.googleSheetUrl,
+        googleSheetUrl: data.googleSheetUrl || '',
         appVersion: settings.appVersion,
+        reminderIntervalHours: data.reminderIntervalHours,
+        maxReminderCount: data.maxReminderCount,
+        enableAutomaticRepeat: data.enableAutomaticRepeat,
+        stopAfterPayment: data.stopAfterPayment,
+        autoDisableCompletedCampaign: data.autoDisableCompletedCampaign,
       });
       reset(data); // reset dirty state
     } finally {
@@ -174,6 +193,91 @@ export const Settings: React.FC = () => {
                 <p className="font-label-md text-label-md text-on-surface-variant mt-1">
                   Primary spreadsheet feed. Update this resource on the Google Sheet page.
                 </p>
+              </div>
+            </div>
+          </Card>
+
+          {/* Campaign Settings Card */}
+          <Card title="Campaign Automation Settings" icon="autorenew">
+            <div className="space-y-md">
+              {/* Reminder Interval */}
+              <div>
+                <label className="block font-label-lg text-label-lg text-on-surface-variant mb-xs">
+                  Reminder Interval (Hours)
+                </label>
+                <div className="relative">
+                  <input
+                    {...register('reminderIntervalHours', { valueAsNumber: true })}
+                    className="w-full bg-surface border border-outline-variant rounded-lg pl-md pr-xl py-sm font-body-md text-body-md text-on-surface focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
+                    type="number"
+                  />
+                  <span className="absolute right-md top-1/2 -translate-y-1/2 text-on-surface-variant font-body-md">
+                    hrs
+                  </span>
+                </div>
+                {errors.reminderIntervalHours && (
+                  <p className="text-error text-xs mt-1 font-label-md">{errors.reminderIntervalHours.message}</p>
+                )}
+                <p className="font-label-md text-label-md text-on-surface-variant mt-1">
+                  How often to repeat reminder tasks if payment is still pending.
+                </p>
+              </div>
+
+              {/* Maximum Reminder Count */}
+              <div>
+                <label className="block font-label-lg text-label-lg text-on-surface-variant mb-xs">
+                  Maximum Reminder Count
+                </label>
+                <input
+                  {...register('maxReminderCount', { valueAsNumber: true })}
+                  className="w-full bg-surface border border-outline-variant rounded-lg px-md py-sm font-body-md text-body-md text-on-surface focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent transition-all"
+                  type="number"
+                />
+                {errors.maxReminderCount && (
+                  <p className="text-error text-xs mt-1 font-label-md">{errors.maxReminderCount.message}</p>
+                )}
+                <p className="font-label-md text-label-md text-on-surface-variant mt-1">
+                  Maximum number of reminder attempts per Panchayat campaign.
+                </p>
+              </div>
+
+              {/* Toggle: Enable Automatic Repeat */}
+              <div className="flex items-center justify-between p-sm hover:bg-surface-container-high/35 rounded-lg transition-all">
+                <div>
+                  <span className="block font-label-lg text-label-lg text-on-surface font-semibold">Enable Automatic Repeat</span>
+                  <span className="block font-label-md text-label-md text-on-surface-variant">Continuously check sheet and repeat reminders</span>
+                </div>
+                <input
+                  {...register('enableAutomaticRepeat')}
+                  type="checkbox"
+                  className="w-5 h-5 rounded accent-primary cursor-pointer border-outline-variant focus:ring-primary"
+                />
+              </div>
+
+              {/* Toggle: Stop After Payment */}
+              <div className="flex items-center justify-between p-sm hover:bg-surface-container-high/35 rounded-lg transition-all">
+                <div>
+                  <span className="block font-label-lg text-label-lg text-on-surface font-semibold">Stop After Payment</span>
+                  <span className="block font-label-md text-label-md text-on-surface-variant">Cancel future reminders once balance becomes zero</span>
+                </div>
+                <input
+                  {...register('stopAfterPayment')}
+                  type="checkbox"
+                  className="w-5 h-5 rounded accent-primary cursor-pointer border-outline-variant focus:ring-primary"
+                />
+              </div>
+
+              {/* Toggle: Auto Disable Campaign */}
+              <div className="flex items-center justify-between p-sm hover:bg-surface-container-high/35 rounded-lg transition-all">
+                <div>
+                  <span className="block font-label-lg text-label-lg text-on-surface font-semibold">Auto Disable Completed Campaign</span>
+                  <span className="block font-label-md text-label-md text-on-surface-variant">Automatically disable campaign when all Panchayats pay or reach max reminders</span>
+                </div>
+                <input
+                  {...register('autoDisableCompletedCampaign')}
+                  type="checkbox"
+                  className="w-5 h-5 rounded accent-primary cursor-pointer border-outline-variant focus:ring-primary"
+                />
               </div>
             </div>
           </Card>

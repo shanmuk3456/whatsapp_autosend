@@ -161,7 +161,7 @@ export const VoiceBroadcast: React.FC = () => {
               <div className="bg-surface-container-low rounded-lg p-md mb-lg border border-outline-variant/20 flex flex-col items-center justify-center text-center py-xl min-h-[160px]">
                 <span className="material-symbols-outlined text-outline text-[40px] mb-xs">music_off</span>
                 <h4 className="font-title-md text-title-md text-on-surface mb-xs">No Active Audio</h4>
-                <p className="font-body-md text-body-md text-on-surface-variant max-w-sm">
+                <p className="font-body-md text-body-md text-on-surface-variant max-w-auto">
                   There is currently no active voice broadcast file uploaded. Select a WAV or MP3 file on the right to upload.
                 </p>
               </div>

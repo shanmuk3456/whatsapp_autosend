@@ -1,5 +1,5 @@
 import axios from 'axios';
-import type { QueueItem, GoogleSheetConfiguration, VoiceBroadcast, SystemSettings, BackendHealth } from '../types';
+import type { QueueItem, GoogleSheetConfiguration, VoiceBroadcast, SystemSettings, BackendHealth, Campaign, CampaignSummary } from '../types';
 
 let toastHandler: ((message: string, type: 'success' | 'error' | 'info' | 'warning') => void) | null = null;
 
@@ -87,29 +87,12 @@ export const excelService = {
     return r.data;
   },
   getContacts: async () => {
-    return [
-      {
-        name: 'Sarah Secretary',
-        email: 'secretary.komali@gp.gov.in',
-        phone: '+919848012345',
-        variables: ['GP: Komali', 'Cess: Active'],
-        status: 'Valid',
-      },
-      {
-        name: 'Ramesh Secretary',
-        email: 'secretary.chinthalapalem@gp.gov.in',
-        phone: '+919492857123',
-        variables: ['GP: Chinthalapalem', 'Cess: Active'],
-        status: 'Valid',
-      },
-      {
-        name: 'Unregistered Panchayat',
-        email: 'secretary.unknown@gp.gov.in',
-        phone: '999999999 (Missing E.164)',
-        variables: [],
-        status: 'Invalid',
-      },
-    ];
+    const r = await api.get('/api/admin/excel/contacts');
+    return r.data;
+  },
+  getActiveExcel: async () => {
+    const r = await api.get('/api/admin/excel/active');
+    return r.data;
   },
 };
 
@@ -132,14 +115,22 @@ export const voiceService = {
   },
   getBroadcastAudio: async (): Promise<VoiceBroadcast> => {
     try {
-      const summary = await api.get('/api/admin/dashboard');
-      const filename = summary.data.currentVoice || 'No Active Audio';
+      const r = await api.get('/api/admin/voice/active');
+      if (!r.data) {
+        return {
+          filename: 'No Active Audio',
+          duration: '00:00',
+          uploadDate: '-',
+          fileSize: '-',
+          status: 'inactive',
+        };
+      }
       return {
-        filename: filename,
-        duration: '01:45',
-        uploadDate: 'Oct 12, 2023',
-        fileSize: '2.4 MB',
-        status: filename !== 'No Active Audio' ? 'live' : 'inactive',
+        filename: r.data.filename,
+        duration: r.data.duration,
+        uploadDate: new Date(r.data.uploaded_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+        fileSize: r.data.filesize,
+        status: r.data.is_active ? 'live' : 'inactive',
       };
     } catch {
       return {
@@ -156,23 +147,26 @@ export const voiceService = {
 export const sheetService = {
   getConfig: async (): Promise<GoogleSheetConfiguration> => {
     try {
-      const summary = await api.get('/api/admin/dashboard');
-      const status = summary.data.currentGoogleSheet !== 'Not Configured' ? 'connected' : 'disconnected';
-      
-      const stored = localStorage.getItem('whatsapp_settings');
-      let sheetUrl = '';
-      if (stored) {
-        sheetUrl = JSON.parse(stored).googleSheetUrl || '';
+      const r = await api.get('/api/admin/sheet/config');
+      if (!r.data) {
+        return {
+          url: '',
+          status: 'disconnected',
+          lastChecked: 'Never',
+          sheetName: 'Not Configured',
+          totalRows: 0,
+          columnsMapped: 4,
+          pendingReminders: 0,
+        };
       }
-      
       return {
-        url: sheetUrl,
-        status: status as any,
-        lastChecked: summary.data.lastQueueGeneration || 'Never',
-        sheetName: summary.data.currentGoogleSheet || 'Sheet1',
-        totalRows: 1245,
+        url: r.data.spreadsheet_url,
+        status: r.data.status,
+        lastChecked: r.data.last_checked !== 'Never' ? new Date(r.data.last_checked).toLocaleString() : 'Never',
+        sheetName: r.data.sheet_name,
+        totalRows: r.data.total_rows,
         columnsMapped: 4,
-        pendingReminders: summary.data.queueCount,
+        pendingReminders: r.data.pending_payments,
       };
     } catch {
       return {
@@ -194,11 +188,18 @@ export const sheetService = {
     return r.data.status === 'connected';
   },
   getPreviewRows: async () => {
-    return [
-      { name: 'Komali GP', phone: '+91 9848012345', template: 'Library Cess balance pending: Rs. 1,250', time: 'Just now', status: 'Ready' },
-      { name: 'Chinthalapalem GP', phone: '+91 9492857123', template: 'Library Cess balance pending: Rs. 381.52', time: 'Just now', status: 'Ready' },
-      { name: 'Anaparthi GP', phone: '+91 9849012345', template: 'Library Cess balance: Rs. 0.00', time: 'Just now', status: 'Skipped (Balance=0)' },
-    ];
+    try {
+      const r = await api.get('/api/admin/queue');
+      return r.data.slice(0, 15).map((q: any) => ({
+        name: q.name,
+        phone: q.phone,
+        template: `Cess reminder queued. Source: ${q.sheetName || 'Sheet'}`,
+        time: q.createdAt ? new Date(q.createdAt).toLocaleTimeString() : 'Ready',
+        status: q.status === 'sent' ? 'Sent' : q.status === 'failed' ? 'Failed' : 'Ready'
+      }));
+    } catch {
+      return [];
+    }
   },
 };
 
@@ -221,8 +222,10 @@ export const queueService = {
   clearQueue: async (): Promise<void> => {
     await api.delete('/api/admin/queue');
   },
-  generateQueue: async () => {
-    const r = await api.post('/api/admin/queue/generate');
+  generateQueue: async (campaignId?: number) => {
+    const r = await api.post('/api/admin/queue/generate', null, {
+      params: campaignId ? { campaign_id: campaignId } : undefined
+    });
     return r.data;
   },
   runQueue: async () => {
@@ -231,11 +234,15 @@ export const queueService = {
   },
 };
 
+
 export const logsService = {
-  getLogs: async (page: number = 1, search?: string): Promise<{ data: QueueItem[], totalEntries: number }> => {
+  getLogs: async (page: number = 1, search?: string, campaignId?: number): Promise<{ data: QueueItem[], totalEntries: number }> => {
     const params: any = { page };
     if (search) {
       params.search = search;
+    }
+    if (campaignId) {
+      params.campaign_id = campaignId;
     }
     const r = await api.get('/api/admin/logs', { params });
     
@@ -261,16 +268,32 @@ export const logsService = {
 
 export const settingsService = {
   getSettings: async (): Promise<SystemSettings> => {
-    const stored = localStorage.getItem('whatsapp_settings');
-    if (stored) {
-      return JSON.parse(stored);
+    try {
+      const res = await api.get('/api/admin/settings');
+      return {
+        backendUrl: res.data.backend_url,
+        pollingInterval: res.data.polling_interval,
+        appVersion: res.data.app_version,
+        googleSheetUrl: '',
+        reminderIntervalHours: res.data.reminder_interval_hours,
+        maxReminderCount: res.data.max_reminder_count,
+        enableAutomaticRepeat: res.data.enable_automatic_repeat,
+        stopAfterPayment: res.data.stop_after_payment,
+        autoDisableCompletedCampaign: res.data.auto_disable_completed_campaign
+      };
+    } catch {
+      return {
+        backendUrl: 'http://localhost:8000',
+        pollingInterval: 15,
+        appVersion: 'v2.4.1 (Stable Release)',
+        googleSheetUrl: '',
+        reminderIntervalHours: 6,
+        maxReminderCount: 4,
+        enableAutomaticRepeat: true,
+        stopAfterPayment: true,
+        autoDisableCompletedCampaign: true
+      };
     }
-    return {
-      backendUrl: 'http://localhost:8000',
-      pollingInterval: 15,
-      appVersion: 'v2.4.1 (Stable Release)',
-      googleSheetUrl: 'https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit',
-    };
   },
   saveSettings: async (settings: SystemSettings): Promise<void> => {
     await api.post('/api/admin/settings', {
@@ -279,8 +302,12 @@ export const settingsService = {
       polling_interval: settings.pollingInterval,
       app_version: settings.appVersion || 'v2.4.1 (Stable Release)',
       queue_gen_interval: 6,
+      reminder_interval_hours: settings.reminderIntervalHours ?? 6,
+      max_reminder_count: settings.maxReminderCount ?? 4,
+      enable_automatic_repeat: settings.enableAutomaticRepeat ?? true,
+      stop_after_payment: settings.stopAfterPayment ?? true,
+      auto_disable_completed_campaign: settings.autoDisableCompletedCampaign ?? true
     });
-    localStorage.setItem('whatsapp_settings', JSON.stringify(settings));
   },
   testConnection: async (url: string): Promise<boolean> => {
     try {
@@ -289,5 +316,47 @@ export const settingsService = {
     } catch {
       return false;
     }
+  },
+};
+
+export const campaignService = {
+  getCampaigns: async (): Promise<Campaign[]> => {
+    const r = await api.get('/api/admin/campaigns');
+    return r.data;
+  },
+  createCampaign: async (campaign: any): Promise<Campaign> => {
+    const r = await api.post('/api/admin/campaigns', campaign);
+    return r.data;
+  },
+  updateCampaign: async (id: number, campaign: any): Promise<Campaign> => {
+    const r = await api.put(`/api/admin/campaigns/${id}`, campaign);
+    return r.data;
+  },
+  deleteCampaign: async (id: number): Promise<void> => {
+    await api.delete(`/api/admin/campaigns/${id}`);
+  },
+  getCampaignSummary: async (id: number): Promise<CampaignSummary> => {
+    const r = await api.get(`/api/admin/campaigns/${id}/summary`);
+    return r.data;
+  },
+  startCampaign: async (id: number): Promise<Campaign> => {
+    const r = await api.post(`/api/admin/campaigns/${id}/start`);
+    return r.data;
+  },
+  pauseCampaign: async (id: number): Promise<Campaign> => {
+    const r = await api.post(`/api/admin/campaigns/${id}/pause`);
+    return r.data;
+  },
+  resumeCampaign: async (id: number): Promise<Campaign> => {
+    const r = await api.post(`/api/admin/campaigns/${id}/resume`);
+    return r.data;
+  },
+  stopCampaign: async (id: number): Promise<Campaign> => {
+    const r = await api.post(`/api/admin/campaigns/${id}/stop`);
+    return r.data;
+  },
+  runCampaignNow: async (id: number): Promise<Campaign> => {
+    const r = await api.post(`/api/admin/campaigns/${id}/run-now`);
+    return r.data;
   },
 };

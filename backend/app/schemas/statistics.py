@@ -10,3 +10,15 @@ class DashboardSummaryResponse(BaseModel):
     currentVoice: Optional[str] = None
     currentGoogleSheet: Optional[str] = None
     lastQueueGeneration: Optional[str] = None
+
+    # Campaign extensions
+    campaignName: Optional[str] = None
+    campaignStatus: Optional[str] = None
+    totalPanchayats: Optional[int] = None
+    completedPanchayats: Optional[int] = None
+    pendingPanchayats: Optional[int] = None
+    reminderCount: Optional[int] = None
+    lastReminderSent: Optional[str] = None
+    nextReminderTime: Optional[str] = None
+    remainingTime: Optional[str] = None
+    automaticSchedulerStatus: Optional[str] = None

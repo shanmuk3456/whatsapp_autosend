@@ -6,6 +6,11 @@ class SystemSettingsBase(BaseModel):
     backend_url: str
     polling_interval: int
     queue_gen_interval: Optional[int] = 6
+    reminder_interval_hours: Optional[int] = 6
+    max_reminder_count: Optional[int] = 4
+    enable_automatic_repeat: Optional[bool] = True
+    stop_after_payment: Optional[bool] = True
+    auto_disable_completed_campaign: Optional[bool] = True
 
 class SystemSettingsCreate(SystemSettingsBase):
     pass

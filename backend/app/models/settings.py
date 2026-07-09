@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime
+from sqlalchemy import Column, Integer, String, DateTime, Boolean
 from datetime import datetime
 from app.database import Base
 
@@ -10,6 +10,14 @@ class SystemSettings(Base):
     polling_interval = Column(Integer, nullable=False, default=15)
     app_version = Column(String, nullable=False, default="v2.4.1 (Stable Release)")
     queue_gen_interval = Column(Integer, nullable=False, default=6)
+
+    # Configurable Campaign settings
+    reminder_interval_hours = Column(Integer, nullable=False, default=6)
+    max_reminder_count = Column(Integer, nullable=False, default=4)
+    enable_automatic_repeat = Column(Boolean, nullable=False, default=True)
+    stop_after_payment = Column(Boolean, nullable=False, default=True)
+    auto_disable_completed_campaign = Column(Boolean, nullable=False, default=True)
+    scheduler_frequency_minutes = Column(Integer, nullable=False, default=5)
 
 class GoogleSheetConfiguration(Base):
     __tablename__ = "google_sheet_configuration"

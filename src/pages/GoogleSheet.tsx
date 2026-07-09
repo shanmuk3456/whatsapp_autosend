@@ -12,7 +12,7 @@ const sheetSchema = z.object({
 type SheetFormValues = z.infer<typeof sheetSchema>;
 
 export const GoogleSheet: React.FC = () => {
-  const { sheetConfig, sheetPreview, validateSheet, updateSettings, settings, isRequestPending } = useApp();
+  const { sheetConfig, sheetPreview, validateSheet, updateSettings, settings, isRequestPending, refreshQueue } = useApp();
   const [isValidating, setIsValidating] = useState(false);
   const [validationResult, setValidationResult] = useState<'success' | 'error' | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -170,7 +170,7 @@ export const GoogleSheet: React.FC = () => {
               <button
                 className="text-primary hover:bg-primary-container/10 p-sm rounded-full transition-colors flex items-center justify-center cursor-pointer"
                 title="Refresh Preview"
-                onClick={() => alert('Simulated preview table refresh.')}
+                onClick={() => refreshQueue()}
               >
                 <span className="material-symbols-outlined">refresh</span>
               </button>

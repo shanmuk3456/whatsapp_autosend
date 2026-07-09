@@ -3,10 +3,13 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 import os
 from typing import Optional
+from datetime import datetime
 from app.database import get_db
 from app.models.queue import Queue
 from app.models.files import VoiceFiles
 from app.models.logs import Logs
+from app.models.reminder_history import ReminderHistory
+from app.utils.campaign_utils import update_campaign_stats
 from app.schemas.queue import WorkerTaskBatchResponse, WorkerTaskResponse
 from app.schemas.logs import WorkerLogReportRequest
 from app.utils.worker_tracker import WorkerTracker
@@ -89,17 +92,21 @@ def get_active_voice(
 @router.post("/logs/report")
 def report_log(
     report: WorkerLogReportRequest,
+    request: Request,
     db: Session = Depends(get_db),
     api_key: str = Depends(verify_api_key)
 ):
+    from app.models.campaign_recipient import CampaignRecipient
+
     # Find matching queue item
     queue_item = db.query(Queue).filter(Queue.id == report.queueId).first()
     if not queue_item:
         raise HTTPException(status_code=404, detail=f"Queue item with ID {report.queueId} not found.")
         
     # Update status (sent or failed)
-    if report.status.lower() in ["sent", "failed"]:
-        queue_item.status = report.status.lower()
+    status_lower = report.status.lower()
+    if status_lower in ["sent", "failed"]:
+        queue_item.status = status_lower
     else:
         raise HTTPException(status_code=400, detail="Invalid report status. Must be 'sent' or 'failed'.")
         
@@ -107,12 +114,45 @@ def report_log(
     log_entry = Logs(
         recipient_name=queue_item.name,
         phone_number=queue_item.phone,
-        status="sent" if report.status.lower() == "sent" else "failed",
+        status="sent" if status_lower == "sent" else "failed",
         event_type="Android Worker",
         details=report.details or f"Reported delivery status: {report.status}",
-        queue_id=queue_item.id
+        queue_id=queue_item.id,
+        campaign_id=queue_item.campaign_id
     )
     db.add(log_entry)
+    
+    # Update matching CampaignRecipient status to Waiting
+    if queue_item.campaign_id:
+        recipient = db.query(CampaignRecipient).filter(
+            CampaignRecipient.campaign_id == queue_item.campaign_id,
+            CampaignRecipient.recipient_name == queue_item.name
+        ).first()
+        if recipient:
+            recipient.status = "Waiting"
+            recipient.updated_at = datetime.utcnow()
+
+    # Update matching ReminderHistory entry by queue_id
+    history_item = db.query(ReminderHistory).filter(ReminderHistory.queue_id == queue_item.id).first()
+    if history_item:
+        history_item.status = status_lower
+        history_item.worker_result = report.details or f"Reported delivery status: {report.status}"
+        history_item.completion_time = datetime.utcnow()
+        
+        # Store metadata
+        history_item.worker = report.worker_id or request.headers.get("User-Agent")
+        history_item.worker_id = report.worker_id
+        history_item.device_id = report.device_id
+        history_item.android_version = report.android_version
+        history_item.app_version = report.app_version
+        
+        if status_lower == "failed":
+            history_item.failure_reason = report.details or "Unknown worker failure"
+            
     db.commit()
     
+    # Re-calculate campaign stats
+    if queue_item.campaign_id:
+        update_campaign_stats(db, queue_item.campaign_id)
+        
     return {"status": "recorded"}

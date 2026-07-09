@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import type { QueueItem, GoogleSheetConfiguration, VoiceBroadcast, SystemSettings, BackendHealth } from '../types';
+import type { QueueItem, GoogleSheetConfiguration, VoiceBroadcast, SystemSettings, BackendHealth, Campaign, CampaignSummary } from '../types';
 import {
   healthService,
   settingsService,
@@ -10,6 +10,7 @@ import {
   dashboardService,
   registerToastHandler,
   triggerToast,
+  campaignService,
 } from '../services/api';
 
 interface ToastInfo {
@@ -29,6 +30,10 @@ interface AppContextProps {
   sheetPreview: any[];
   isLoading: boolean;
   isRequestPending: boolean;
+  activeExcel: any;
+  
+  campaigns: Campaign[];
+  activeCampaignSummary: CampaignSummary | null;
   
   refreshHealth: () => Promise<void>;
   updateSettings: (newSettings: SystemSettings) => Promise<void>;
@@ -38,10 +43,23 @@ interface AppContextProps {
   uploadAudio: (file: File) => Promise<void>;
   clearQueue: () => Promise<void>;
   runQueue: () => Promise<void>;
-  generateQueue: () => Promise<any>;
+  generateQueue: (campaignId?: number) => Promise<any>;
   refreshQueue: () => Promise<void>;
   refreshDashboard: () => Promise<void>;
   showToast: (message: string, type?: 'success' | 'error' | 'info' | 'warning') => void;
+  
+  refreshCampaigns: () => Promise<void>;
+  loadCampaignSummary: (id: number) => Promise<CampaignSummary | null>;
+  createCampaign: (campaign: any) => Promise<Campaign>;
+  updateCampaign: (id: number, campaign: any) => Promise<Campaign>;
+  deleteCampaign: (id: number) => Promise<void>;
+  startCampaign: (id: number) => Promise<Campaign>;
+  pauseCampaign: (id: number) => Promise<Campaign>;
+  resumeCampaign: (id: number) => Promise<Campaign>;
+  stopCampaign: (id: number) => Promise<Campaign>;
+  runCampaignNow: (id: number) => Promise<Campaign>;
+  refreshActiveExcel: () => Promise<void>;
+  refreshContacts: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextProps | undefined>(undefined);
@@ -83,9 +101,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [logs] = useState<QueueItem[]>([]);
   const [contacts, setContacts] = useState<any[]>([]);
   const [sheetPreview, setSheetPreview] = useState<any[]>([]);
+  const [activeExcel, setActiveExcel] = useState<any>(null);
+
+  const refreshContacts = useCallback(async () => {
+    try {
+      const list = await excelService.getContacts();
+      setContacts(list || []);
+    } catch (err) {
+      console.error('Failed to load contacts:', err);
+    }
+  }, []);
+
+  const refreshActiveExcel = useCallback(async () => {
+    try {
+      const res = await excelService.getActiveExcel();
+      setActiveExcel(res);
+    } catch (err) {
+      console.error('Failed to load active excel:', err);
+    }
+  }, []);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRequestPending, setIsRequestPending] = useState<boolean>(false);
   const [toasts, setToasts] = useState<ToastInfo[]>([]);
+
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [activeCampaignSummary, setActiveCampaignSummary] = useState<CampaignSummary | null>(null);
 
   // Toast notifier
   const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' | 'warning' = 'info') => {
@@ -136,6 +176,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
+  // Refresh Campaigns list
+  const refreshCampaigns = useCallback(async () => {
+    try {
+      const list = await campaignService.getCampaigns();
+      setCampaigns(list);
+    } catch (err) {
+      console.error('Failed to refresh campaigns:', err);
+    }
+  }, []);
+
   // Initialize data
   useEffect(() => {
     const initData = async () => {
@@ -154,6 +204,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await Promise.all([
           refreshDashboard(),
           refreshQueue(),
+          refreshCampaigns(),
+          refreshActiveExcel(),
         ]);
       } catch (err) {
         console.error('Failed to initialize AppContext state:', err);
@@ -162,7 +214,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     };
     initData();
-  }, [refreshDashboard, refreshQueue]);
+  }, [refreshDashboard, refreshQueue, refreshCampaigns, refreshActiveExcel]);
 
   // Update clock every second
   useEffect(() => {
@@ -177,9 +229,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     const timer = setInterval(() => {
       refreshDashboard();
+      refreshCampaigns();
     }, 30000);
     return () => clearInterval(timer);
-  }, [refreshDashboard]);
+  }, [refreshDashboard, refreshCampaigns]);
 
   const refreshHealth = useCallback(async () => {
     const res = await healthService.getHealth();
@@ -232,22 +285,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setIsRequestPending(true);
     try {
       const res = await excelService.uploadExcel(file);
-      setContacts(prev => [
-        {
-          name: 'Uploaded Panchayat Directory',
-          email: 'system@gp.gov.in',
-          phone: res.filename,
-          variables: [`Contacts: ${res.totalContacts}`],
-          status: 'Valid',
-        },
-        ...prev
-      ]);
+      await refreshActiveExcel();
+      await refreshContacts();
       await refreshDashboard();
       triggerToast(`Excel uploaded: ${res.filename} containing ${res.totalContacts} contacts`, 'success');
     } finally {
       setIsRequestPending(false);
     }
-  }, [refreshDashboard]);
+  }, [refreshActiveExcel, refreshContacts, refreshDashboard]);
 
   const uploadAudio = useCallback(async (file: File) => {
     setIsRequestPending(true);
@@ -285,18 +330,134 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [refreshQueue, refreshDashboard]);
 
-  const generateQueue = useCallback(async () => {
+  const generateQueue = useCallback(async (campaignId?: number) => {
     setIsRequestPending(true);
     try {
-      const res = await queueService.generateQueue();
+      // In the refined campaign generation, we pass campaignId to coordinate tagging
+      const res = await queueService.generateQueue(campaignId);
       await refreshQueue();
       await refreshDashboard();
+      await refreshCampaigns();
       triggerToast(`Queue generated successfully! Added ${res.addedToQueue} reminders (skipped ${res.skippedRows} duplicates)`, 'success');
       return res;
     } finally {
       setIsRequestPending(false);
     }
-  }, [refreshQueue, refreshDashboard]);
+  }, [refreshQueue, refreshDashboard, refreshCampaigns]);
+
+  // Campaign specific context functions
+  const loadCampaignSummary = useCallback(async (id: number): Promise<CampaignSummary | null> => {
+    setIsRequestPending(true);
+    try {
+      const summary = await campaignService.getCampaignSummary(id);
+      setActiveCampaignSummary(summary);
+      return summary;
+    } catch (err) {
+      console.error(`Failed to load summary for campaign ${id}:`, err);
+      return null;
+    } finally {
+      setIsRequestPending(false);
+    }
+  }, []);
+
+  const createCampaign = useCallback(async (campaignPayload: any): Promise<Campaign> => {
+    setIsRequestPending(true);
+    try {
+      const res = await campaignService.createCampaign(campaignPayload);
+      await refreshCampaigns();
+      triggerToast(`Campaign '${res.campaign_name}' created successfully.`, 'success');
+      return res;
+    } finally {
+      setIsRequestPending(false);
+    }
+  }, [refreshCampaigns]);
+
+  const updateCampaign = useCallback(async (id: number, campaignPayload: any): Promise<Campaign> => {
+    setIsRequestPending(true);
+    try {
+      const res = await campaignService.updateCampaign(id, campaignPayload);
+      await refreshCampaigns();
+      triggerToast(`Campaign '${res.campaign_name}' updated successfully.`, 'success');
+      return res;
+    } finally {
+      setIsRequestPending(false);
+    }
+  }, [refreshCampaigns]);
+
+  const deleteCampaign = useCallback(async (id: number): Promise<void> => {
+    setIsRequestPending(true);
+    try {
+      await campaignService.deleteCampaign(id);
+      await refreshCampaigns();
+      if (activeCampaignSummary?.details.id === id) {
+        setActiveCampaignSummary(null);
+      }
+      triggerToast('Campaign deleted successfully.', 'success');
+    } finally {
+      setIsRequestPending(false);
+    }
+  }, [refreshCampaigns, activeCampaignSummary]);
+
+  const startCampaign = useCallback(async (id: number): Promise<Campaign> => {
+    setIsRequestPending(true);
+    try {
+      const res = await campaignService.startCampaign(id);
+      await refreshCampaigns();
+      triggerToast(`Campaign '${res.campaign_name}' status updated to Running.`, 'success');
+      return res;
+    } finally {
+      setIsRequestPending(false);
+    }
+  }, [refreshCampaigns]);
+
+  const pauseCampaign = useCallback(async (id: number): Promise<Campaign> => {
+    setIsRequestPending(true);
+    try {
+      const res = await campaignService.pauseCampaign(id);
+      await refreshCampaigns();
+      triggerToast(`Campaign '${res.campaign_name}' status updated to Paused.`, 'success');
+      return res;
+    } finally {
+      setIsRequestPending(false);
+    }
+  }, [refreshCampaigns]);
+
+  const resumeCampaign = useCallback(async (id: number): Promise<Campaign> => {
+    setIsRequestPending(true);
+    try {
+      const res = await campaignService.resumeCampaign(id);
+      await refreshCampaigns();
+      triggerToast(`Campaign '${res.campaign_name}' status updated to Running.`, 'success');
+      return res;
+    } finally {
+      setIsRequestPending(false);
+    }
+  }, [refreshCampaigns]);
+
+  const stopCampaign = useCallback(async (id: number): Promise<Campaign> => {
+    setIsRequestPending(true);
+    try {
+      const res = await campaignService.stopCampaign(id);
+      await refreshCampaigns();
+      triggerToast(`Campaign '${res.campaign_name}' status updated to Cancelled.`, 'success');
+      return res;
+    } finally {
+      setIsRequestPending(false);
+    }
+  }, [refreshCampaigns]);
+
+  const runCampaignNow = useCallback(async (id: number): Promise<Campaign> => {
+    setIsRequestPending(true);
+    try {
+      const res = await campaignService.runCampaignNow(id);
+      await refreshCampaigns();
+      await loadCampaignSummary(id);
+      triggerToast(`Campaign manual scheduler cycle completed successfully.`, 'success');
+      return res;
+    } finally {
+      setIsRequestPending(false);
+    }
+  }, [refreshCampaigns, loadCampaignSummary]);
 
   return (
     <AppContext.Provider
@@ -311,6 +472,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         sheetPreview,
         isLoading,
         isRequestPending,
+        campaigns,
+        activeCampaignSummary,
         refreshHealth,
         updateSettings,
         testConnection,
@@ -323,6 +486,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshQueue,
         refreshDashboard,
         showToast,
+        refreshCampaigns,
+        loadCampaignSummary,
+        createCampaign,
+        updateCampaign,
+        deleteCampaign,
+        startCampaign,
+        pauseCampaign,
+        resumeCampaign,
+        stopCampaign,
+        runCampaignNow,
+        activeExcel,
+        refreshActiveExcel,
+        refreshContacts,
       }}
     >
       {children}

@@ -30,3 +30,8 @@ If you are developing a production application, we recommend enabling type-aware
 ```
 
 See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+
+
+<!-- cd C:\online_app\backend
+.venv\Scripts\activate
+python -m uvicorn app.main:app --reload -->

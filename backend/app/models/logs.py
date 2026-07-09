@@ -1,4 +1,5 @@
 from sqlalchemy import Column, Integer, String, DateTime, Text, ForeignKey
+from sqlalchemy.orm import relationship
 from datetime import datetime
 from app.database import Base
 
@@ -14,3 +15,7 @@ class Logs(Base):
     details = Column(Text, nullable=True)
     
     queue_id = Column(Integer, ForeignKey("queue.id"), nullable=True)
+    campaign_id = Column(Integer, ForeignKey("campaigns.id"), nullable=True)
+
+    # Relationships
+    campaign = relationship("Campaign")

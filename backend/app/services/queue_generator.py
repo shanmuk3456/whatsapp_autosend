@@ -1,7 +1,7 @@
 import datetime
 from typing import Optional
 from sqlalchemy.orm import Session
-from app.models.settings import GoogleSheetConfiguration
+from app.models.settings import GoogleSheetConfiguration, SystemSettings
 from app.models.files import ExcelFiles, VoiceFiles
 from app.models.queue import Queue
 from app.models.logs import Logs
@@ -22,7 +22,7 @@ def parse_balance(val: str) -> Optional[float]:
 
 class QueueGenerator:
     @staticmethod
-    async def generate(db: Session, trigger_type: str = "manual") -> dict:
+    async def generate(db: Session, trigger_type: str = "manual", campaign_id: Optional[int] = None) -> dict:
         """
         Coordinates the in-memory queue generation pipeline for Government Library Cess reminders:
         Google Sheet -> Temporary Candidate List -> Validation -> Name Normalization -> Secretary Lookup -> Queue Creation
@@ -36,7 +36,8 @@ class QueueGenerator:
             phone_number="Internal",
             status="info",
             event_type=event_type,
-            details="Queue generation started"
+            details="Queue generation started",
+            campaign_id=campaign_id
         )
         db.add(log_start)
         db.commit()
@@ -64,7 +65,8 @@ class QueueGenerator:
                 phone_number="Internal",
                 status="info",
                 event_type=event_type,
-                details="Google Sheet downloaded"
+                details="Google Sheet downloaded",
+                campaign_id=campaign_id
             )
             db.add(log_download)
             
@@ -73,7 +75,8 @@ class QueueGenerator:
                 phone_number="Internal",
                 status="info",
                 event_type=event_type,
-                details="Google Sheet parsed"
+                details="Google Sheet parsed",
+                campaign_id=campaign_id
             )
             db.add(log_parsed)
             
@@ -84,7 +87,8 @@ class QueueGenerator:
                     phone_number="Internal",
                     status="info",
                     event_type=event_type,
-                    details=f"Detected Gram Panchayat column: '{candidates[0]['gp_col_name']}'"
+                    details=f"Detected Gram Panchayat column: '{candidates[0]['gp_col_name']}'",
+                    campaign_id=campaign_id
                 )
                 db.add(log_gp_col)
                 
@@ -93,7 +97,8 @@ class QueueGenerator:
                     phone_number="Internal",
                     status="info",
                     event_type=event_type,
-                    details=f"Detected Balance column: '{candidates[0]['bal_col_name']}'"
+                    details=f"Detected Balance column: '{candidates[0]['bal_col_name']}'",
+                    campaign_id=campaign_id
                 )
                 db.add(log_bal_col)
                 
@@ -109,7 +114,8 @@ class QueueGenerator:
                 phone_number="Internal",
                 status="failed",
                 event_type=event_type,
-                details=f"Failed to fetch sheet content: {str(e)}"
+                details=f"Failed to fetch sheet content: {str(e)}",
+                campaign_id=campaign_id
             )
             db.add(log_entry)
             
@@ -120,7 +126,8 @@ class QueueGenerator:
                 generated_tasks=0,
                 failed_tasks=0,
                 trigger_type=trigger_type,
-                status="failed"
+                status="failed",
+                campaign_id=campaign_id
             )
             db.add(history)
             db.commit()
@@ -140,7 +147,8 @@ class QueueGenerator:
                 phone_number="Internal",
                 status="failed",
                 event_type=event_type,
-                details=f"Failed to index Excel spreadsheet: {str(e)}"
+                details=f"Failed to index Excel spreadsheet: {str(e)}",
+                campaign_id=campaign_id
             )
             db.add(log_entry)
             db.commit()
@@ -152,10 +160,7 @@ class QueueGenerator:
         skipped_rows = 0
         unmatched_rows = 0
         
-        # Load existing pending/processing numbers in Queue to prevent duplicates
-        existing_queue_phones = {
-            q.phone for q in db.query(Queue).filter(Queue.status.in_(["pending", "processing"])).all()
-        }
+        existing_queue_phones = set()
         
         # Process candidates sequentially in-memory
         for item in candidates:
@@ -168,18 +173,28 @@ class QueueGenerator:
                 
                 # Check balance: float parsing and validation
                 balance = parse_balance(balance_str)
+                latest_job = db.query(Queue).filter(Queue.name == gp_name).order_by(Queue.id.desc()).first()
+
                 if balance is not None and balance == 0.0:
                     skipped_rows += 1
-                    
-                    # Log skipped row because balance is zero
-                    log = Logs(
-                        recipient_name=gp_name,
-                        phone_number="Internal",
-                        status="info",
-                        event_type=event_type,
-                        details=f"Rows skipped: Balance = 0 for GP {gp_name}"
-                    )
-                    db.add(log)
+                    if latest_job and latest_job.payment_status == "pending":
+                        db.query(Queue).filter(Queue.name == gp_name).update({
+                            Queue.payment_status: "completed",
+                            Queue.campaign_status: "completed",
+                            Queue.completed_time: datetime.datetime.utcnow()
+                        })
+                        db.query(Queue).filter(Queue.name == gp_name, Queue.status == "pending").update({
+                            Queue.status: "skipped"
+                        })
+                        log = Logs(
+                            recipient_name=gp_name,
+                            phone_number="Internal",
+                            status="info",
+                            event_type=event_type,
+                            details="Panchayat paid. Automatically marked campaign completed.",
+                            campaign_id=campaign_id
+                        )
+                        db.add(log)
                     continue
                 
                 # Process candidate for reminder generation (Balance is None or Balance > 0)
@@ -190,8 +205,6 @@ class QueueGenerator:
                     
                     if not phone:
                         unmatched_rows += 1
-                        
-                        # Store in Queue as skipped
                         skipped_item = Queue(
                             name=gp_name,
                             phone="UNKNOWN",
@@ -199,17 +212,18 @@ class QueueGenerator:
                             source_row=source_row,
                             sheet_name=sheet_config.sheet_name,
                             voice_file_id=active_voice.id,
-                            excel_file_id=active_excel.id
+                            excel_file_id=active_excel.id,
+                            campaign_id=campaign_id
                         )
                         db.add(skipped_item)
                         
-                        # Log Secretary Phone Missing warning
                         log = Logs(
                             recipient_name=gp_name,
                             phone_number="UNKNOWN",
                             status="warning",
                             event_type=event_type,
-                            details=f"Rows skipped: No phone mapped for GP {gp_name}"
+                            details=f"Rows skipped: No phone mapped for GP {gp_name}",
+                            campaign_id=campaign_id
                         )
                         db.add(log)
                         continue
@@ -217,7 +231,6 @@ class QueueGenerator:
                     # Phone format validation
                     if not ExcelProcessor.validate_phone(phone):
                         unmatched_rows += 1
-                        
                         skipped_item = Queue(
                             name=gp_name,
                             phone=phone,
@@ -225,25 +238,30 @@ class QueueGenerator:
                             source_row=source_row,
                             sheet_name=sheet_config.sheet_name,
                             voice_file_id=active_voice.id,
-                            excel_file_id=active_excel.id
+                            excel_file_id=active_excel.id,
+                            campaign_id=campaign_id
                         )
                         db.add(skipped_item)
                         
-                        # Log Secretary Phone Missing due to invalid format
                         log = Logs(
                             recipient_name=gp_name,
                             phone_number=phone,
                             status="warning",
                             event_type=event_type,
-                            details=f"Rows skipped: Invalid phone format for GP {gp_name} ({phone})"
+                            details=f"Rows skipped: Invalid phone format for GP {gp_name} ({phone})",
+                            campaign_id=campaign_id
                         )
                         db.add(log)
                         continue
                         
-                    # Duplicate check: prevent queueing twice in the same batch
-                    if phone in existing_queue_phones:
+                    # Duplicate check: prevent queueing twice in the same batch or if already pending/processing
+                    active_exists = db.query(Queue).filter(
+                        Queue.phone == phone,
+                        Queue.status.in_(["pending", "processing"])
+                    ).count() > 0
+                    
+                    if active_exists or phone in existing_queue_phones:
                         skipped_rows += 1
-                        
                         skipped_item = Queue(
                             name=gp_name,
                             phone=phone,
@@ -251,20 +269,26 @@ class QueueGenerator:
                             source_row=source_row,
                             sheet_name=sheet_config.sheet_name,
                             voice_file_id=active_voice.id,
-                            excel_file_id=active_excel.id
+                            excel_file_id=active_excel.id,
+                            campaign_id=campaign_id
                         )
                         db.add(skipped_item)
-                        
-                        log = Logs(
-                            recipient_name=gp_name,
-                            phone_number=phone,
-                            status="info",
-                            event_type=event_type,
-                            details=f"Rows skipped: Duplicate phone '{phone}' for GP {gp_name}"
-                        )
-                        db.add(log)
                         continue
-                        
+
+                    settings_row = db.query(SystemSettings).first()
+                    rem_interval = settings_row.reminder_interval_hours if settings_row else 6
+                    max_rem = settings_row.max_reminder_count if settings_row else 4
+
+                    next_count = 1
+                    if latest_job:
+                        if latest_job.campaign_status in ["stopped", "completed", "paused"]:
+                            skipped_rows += 1
+                            continue
+                        next_count = latest_job.reminder_count + 1
+                        if next_count > max_rem:
+                            skipped_rows += 1
+                            continue
+
                     # All checks passed: create pending queue item
                     new_item = Queue(
                         name=gp_name,
@@ -273,7 +297,15 @@ class QueueGenerator:
                         source_row=source_row,
                         sheet_name=sheet_config.sheet_name,
                         voice_file_id=active_voice.id,
-                        excel_file_id=active_excel.id
+                        excel_file_id=active_excel.id,
+                        reminder_count=next_count,
+                        last_reminder_sent=datetime.utcnow(),
+                        next_reminder_time=datetime.utcnow() + datetime.timedelta(hours=rem_interval),
+                        campaign_id=campaign_id or (latest_job.campaign_id if latest_job else None),
+                        campaign_status="active",
+                        payment_status="pending",
+                        max_reminder_count=max_rem,
+                        reminder_interval=rem_interval
                     )
                     db.add(new_item)
                     existing_queue_phones.add(phone)
@@ -285,18 +317,19 @@ class QueueGenerator:
                         phone_number=phone,
                         status="info",
                         event_type=event_type,
-                        details=f"Contacts matched: GP {gp_name} ({phone})"
+                        details=f"Contacts matched: GP {gp_name} ({phone})",
+                        campaign_id=campaign_id
                     )
                     db.add(log)
                 else:
-                    # Skip negative balance
                     skipped_rows += 1
                     log = Logs(
                         recipient_name=gp_name,
                         phone_number="Internal",
                         status="info",
                         event_type=event_type,
-                        details=f"Rows skipped: Negative balance for GP {gp_name}"
+                        details=f"Rows skipped: Negative balance for GP {gp_name}",
+                        campaign_id=campaign_id
                     )
                     db.add(log)
                     
@@ -310,7 +343,8 @@ class QueueGenerator:
                         phone_number="Error",
                         status="warning",
                         event_type=event_type,
-                        details=f"Failed to process row {item.get('source_row', 'unknown')}: {str(e)}"
+                        details=f"Failed to process row {item.get('source_row', 'unknown')}: {str(e)}",
+                        campaign_id=campaign_id
                     )
                     db.add(log_err)
                 except:
@@ -319,11 +353,12 @@ class QueueGenerator:
         # Record QueueGenerationHistory
         history = QueueGenerationHistory(
             started_at=start_time,
-            completed_at=datetime.datetime.utcnow(),
+            completed_at=datetime.utcnow(),
             generated_tasks=queued_rows,
             failed_tasks=skipped_rows + unmatched_rows,
             trigger_type=trigger_type,
-            status="success"
+            status="success",
+            campaign_id=campaign_id
         )
         db.add(history)
         
@@ -333,9 +368,22 @@ class QueueGenerator:
             phone_number="Internal",
             status="info",
             event_type=event_type,
-            details=f"Queue generation completed. Added {queued_rows} items, skipped {skipped_rows + unmatched_rows}"
+            details=f"Queue generation completed. Added {queued_rows} items, skipped {skipped_rows + unmatched_rows}",
+            campaign_id=campaign_id
         )
         db.add(log_end)
+        
+        # Update Campaign statistics if campaign_id is provided
+        if campaign_id:
+            from app.models.campaign import Campaign
+            campaign = db.query(Campaign).filter(Campaign.id == campaign_id).first()
+            if campaign:
+                campaign.total_panchayats = scanned_rows
+                campaign.pending_panchayats = queued_rows
+                campaign.completed_panchayats = 0
+                campaign.failed_panchayats = skipped_rows + unmatched_rows
+                campaign.updated_at = datetime.utcnow()
+                
         db.commit()
         
         return {

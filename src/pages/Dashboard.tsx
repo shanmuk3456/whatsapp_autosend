@@ -1,8 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useApp } from '../contexts/AppContext';
 import { Card, Button, StatusBadge } from '../components/UI';
+import { logsService } from '../services/api';
 
 export const Dashboard: React.FC = () => {
+  const navigate = useNavigate();
   const {
     health,
     sheetConfig,
@@ -14,15 +17,24 @@ export const Dashboard: React.FC = () => {
     uploadAudio,
     refreshDashboard,
     isRequestPending,
+    pauseCampaign,
+    resumeCampaign,
+    stopCampaign,
+    campaigns,
   } = useApp();
 
   const [isExcelUploading, setIsExcelUploading] = useState(false);
   const [isVoiceUploading, setIsVoiceUploading] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
+  const [isPausing, setIsPausing] = useState(false);
+  const [isResuming, setIsResuming] = useState(false);
+  const [isStopping, setIsStopping] = useState(false);
+  const [dashboardLogs, setDashboardLogs] = useState<any[]>([]);
 
   const excelInputRef = useRef<HTMLInputElement>(null);
   const voiceInputRef = useRef<HTMLInputElement>(null);
+  const activeCampaign = campaigns.find(c => c.status === 'Running' || c.status === 'Paused') || campaigns[0];
 
   // Statistics derived from queue state and health metrics
   const sentCount = health.messagesSentToday !== undefined ? health.messagesSentToday : queue.filter((item) => item.status === 'sent').length;
@@ -31,6 +43,16 @@ export const Dashboard: React.FC = () => {
   // Initial refresh of dashboard stats on mount. Central loop in context handles subsequent cycles.
   useEffect(() => {
     refreshDashboard();
+    
+    const fetchLogs = async () => {
+      try {
+        const res = await logsService.getLogs(1);
+        setDashboardLogs(res.data || []);
+      } catch (err) {
+        console.error('Failed to load logs for dashboard:', err);
+      }
+    };
+    fetchLogs();
   }, [refreshDashboard]);
 
   const handleUploadExcelClick = () => {
@@ -64,6 +86,7 @@ export const Dashboard: React.FC = () => {
       }
     }
   };
+
 
   return (
     <div className="max-w-7xl mx-auto space-y-8">
@@ -116,7 +139,7 @@ export const Dashboard: React.FC = () => {
             onClick={async () => {
               setIsGenerating(true);
               try {
-                await generateQueue();
+                await generateQueue(activeCampaign?.id);
               } finally {
                 setIsGenerating(false);
               }
@@ -140,6 +163,190 @@ export const Dashboard: React.FC = () => {
           >
             {isRunning ? 'Running...' : 'Run Now'}
           </Button>
+        </div>
+      </div>
+
+      {/* Campaign Management Control Panel */}
+      <div className="bg-surface-container-lowest p-6 rounded-xl border border-outline-variant/30 card-shadow">
+        {!activeCampaign ? (
+          <div className="text-center py-6 flex flex-col items-center justify-center">
+            <span className="material-symbols-outlined text-[40px] text-outline mb-xs">campaign</span>
+            <h4 className="font-title-md text-title-md text-on-surface mb-xs">No Active Campaigns</h4>
+            <p className="font-body-md text-body-md text-on-surface-variant mb-md max-w-sm mx-auto text-sm leading-relaxed">
+              There is currently no running or paused campaign. Create or run a campaign on the Campaigns page.
+            </p>
+            <Button
+              variant="primary"
+              icon="arrow_forward"
+              onClick={() => navigate('/campaigns')}
+            >
+              Go to Campaigns
+            </Button>
+          </div>
+        ) : (
+          <>
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center border-b border-outline-variant/20 pb-4 mb-6 gap-4">
+              <div>
+                <h3 className="font-title-lg text-title-lg text-on-surface flex items-center gap-sm">
+                  <span className="material-symbols-outlined text-primary text-[28px]">campaign</span>
+                  Campaign Control Panel
+                </h3>
+                <p className="font-body-md text-body-md text-on-surface-variant mt-1">
+                  Active Campaign: <span className="font-semibold text-on-surface">{activeCampaign.campaign_code} - {activeCampaign.campaign_name}</span>
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {activeCampaign.status === 'Paused' ? (
+                  <Button
+                    variant="primary"
+                    icon="play_arrow"
+                    isLoading={isResuming}
+                    disabled={isRequestPending}
+                    onClick={async () => {
+                      setIsResuming(true);
+                      try { await resumeCampaign(activeCampaign.id); } finally { setIsResuming(false); }
+                    }}
+                  >
+                    Resume Campaign
+                  </Button>
+                ) : (
+                  <Button
+                    variant="outline"
+                    icon="pause"
+                    isLoading={isPausing}
+                    disabled={isRequestPending || activeCampaign.status === 'Cancelled' || activeCampaign.status === 'Completed'}
+                    onClick={async () => {
+                      setIsPausing(true);
+                      try { await pauseCampaign(activeCampaign.id); } finally { setIsPausing(false); }
+                    }}
+                  >
+                    Pause Campaign
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  icon="stop"
+                  isLoading={isStopping}
+                  disabled={isRequestPending || activeCampaign.status === 'Cancelled' || activeCampaign.status === 'Completed'}
+                  onClick={async () => {
+                    setIsStopping(true);
+                    try { await stopCampaign(activeCampaign.id); } finally { setIsStopping(false); }
+                  }}
+                  className="text-error border-error/30 hover:bg-error/5"
+                >
+                  Stop Campaign
+                </Button>
+                <Button
+                  variant="outline"
+                  icon="update"
+                  isLoading={isGenerating}
+                  disabled={isRequestPending || activeCampaign.status === 'Cancelled' || activeCampaign.status === 'Completed'}
+                  onClick={async () => {
+                    setIsGenerating(true);
+                    try {
+                      await generateQueue(activeCampaign.id);
+                    } finally {
+                      setIsGenerating(false);
+                    }
+                  }}
+                >
+                  Generate Now
+                </Button>
+              </div>
+            </div>
+
+            {/* Campaign Metrics grid */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
+              <div className="space-y-1">
+                <span className="block font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">Campaign Status</span>
+                <div className="flex items-center gap-sm">
+                  <StatusBadge
+                    status={
+                      activeCampaign.status === 'Running' || activeCampaign.status === 'Waiting' || activeCampaign.status === 'Dispatching' || activeCampaign.status === 'GeneratingQueue' || activeCampaign.status === 'CheckingPayments' ? 'Live' :
+                      activeCampaign.status === 'Paused' ? 'Warning' :
+                      activeCampaign.status === 'Completed' ? 'Completed' : 'Stopped'
+                    }
+                    label={activeCampaign.status}
+                  />
+                </div>
+              </div>
+              <div className="space-y-1">
+                <span className="block font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">Reminder Count</span>
+                <span className="block font-title-lg text-title-lg text-on-surface font-semibold">
+                  {health.reminderCount !== undefined ? `${health.reminderCount} Sent` : '--'}
+                </span>
+              </div>
+              <div className="space-y-1">
+                <span className="block font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">Last Reminder</span>
+                <span className="block font-title-md text-title-md text-on-surface truncate" title={health.lastReminderSent || 'Never'}>
+                  {health.lastReminderSent || 'Never'}
+                </span>
+              </div>
+              <div className="space-y-1">
+                <span className="block font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">Next Reminder / Remaining</span>
+                <span className="block font-title-md text-title-md text-primary font-semibold truncate" title={health.nextReminderTime || 'Never'}>
+                  {health.nextReminderTime ? `${health.nextReminderTime} (${health.remainingTime || 'calculating...'})` : '--'}
+                </span>
+              </div>
+            </div>
+
+            {/* Progress bar */}
+            {health.campaignName && (
+              <div className="mt-6 pt-6 border-t border-outline-variant/20">
+                <div className="flex justify-between items-center mb-2">
+                  <span className="font-label-lg text-label-lg text-on-surface-variant">Campaign Progress</span>
+                  <span className="font-body-md text-body-md text-on-surface font-semibold">
+                    {health.completedPanchayats || 0} / {health.totalPanchayats || 0} Paid
+                  </span>
+                </div>
+                <div className="w-full bg-surface-container-high h-3 rounded-full overflow-hidden">
+                  <div
+                    className="bg-primary h-full transition-all duration-500"
+                    style={{
+                      width: `${health.totalPanchayats ? ((health.completedPanchayats || 0) / health.totalPanchayats) * 100 : 0}%`
+                    }}
+                  />
+                </div>
+                <div className="flex justify-between items-center mt-3 text-xs text-on-surface-variant">
+                  <span>Completed: {health.completedPanchayats || 0}</span>
+                  <span>Pending: {health.pendingPanchayats || 0}</span>
+                  <span>Auto-Scheduler: <span className="font-semibold text-primary">{health.automaticSchedulerStatus || 'Enabled'}</span></span>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Campaign Statistics Overview Row */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
+        <div className="bg-surface-container-lowest p-sm px-md rounded-xl border border-outline-variant/30 card-shadow flex items-center justify-between">
+          <div>
+            <span className="block font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">Total Campaigns</span>
+            <span className="block font-display-sm text-display-sm text-on-surface font-semibold mt-1">{campaigns.length}</span>
+          </div>
+          <span className="material-symbols-outlined text-primary text-[28px]">folder</span>
+        </div>
+        <div className="bg-surface-container-lowest p-sm px-md rounded-xl border border-outline-variant/30 card-shadow flex items-center justify-between">
+          <div>
+            <span className="block font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">Running</span>
+            <span className="block font-display-sm text-display-sm text-primary font-semibold mt-1">{campaigns.filter(c => c.status === 'Running').length}</span>
+          </div>
+          <span className="material-symbols-outlined text-primary text-[28px]">play_circle</span>
+        </div>
+        <div className="bg-surface-container-lowest p-sm px-md rounded-xl border border-outline-variant/30 card-shadow flex items-center justify-between">
+          <div>
+            <span className="block font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">Paused</span>
+            <span className="block font-display-sm text-display-sm text-outline font-semibold mt-1">{campaigns.filter(c => c.status === 'Paused').length}</span>
+          </div>
+          <span className="material-symbols-outlined text-outline text-[28px]">pause_circle</span>
+        </div>
+        <div className="bg-surface-container-lowest p-sm px-md rounded-xl border border-outline-variant/30 card-shadow flex items-center justify-between">
+          <div>
+            <span className="block font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">Completed</span>
+            <span className="block font-display-sm text-display-sm text-secondary font-semibold mt-1">{campaigns.filter(c => c.status === 'Completed').length}</span>
+          </div>
+          <span className="material-symbols-outlined text-secondary text-[28px]">check_circle</span>
         </div>
       </div>
 
@@ -167,14 +374,14 @@ export const Dashboard: React.FC = () => {
             <div className="p-3 bg-primary-container/20 rounded-lg text-primary">
               <span className="material-symbols-outlined">smartphone</span>
             </div>
-            <StatusBadge status="Connected" />
+            <StatusBadge status={health.workerStatus === 'connected' ? 'Live' : 'Offline'} label={health.workerStatus === 'connected' ? 'Connected' : 'Offline'} />
           </div>
           <div>
             <h3 className="font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">
               Android Device
             </h3>
-            <p className="font-title-lg text-title-lg text-on-surface mt-1">
-              {health.connectedDeviceName}
+            <p className="font-title-lg text-title-lg text-on-surface mt-1 truncate" title={health.connectedDeviceName || 'Disconnected'}>
+              {health.connectedDeviceName || 'Disconnected'}
             </p>
           </div>
         </div>
@@ -185,13 +392,15 @@ export const Dashboard: React.FC = () => {
             <div className="p-3 bg-secondary-container/30 rounded-lg text-secondary">
               <span className="material-symbols-outlined">table_chart</span>
             </div>
-            <StatusBadge status="Synced" />
+            <StatusBadge status={sheetConfig.status === 'connected' ? 'Live' : 'Offline'} label={sheetConfig.status === 'connected' ? 'Synced' : 'Offline'} />
           </div>
           <div>
             <h3 className="font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">
               Google Sheet
             </h3>
-            <p className="font-title-lg text-title-lg text-on-surface mt-1">Updated 2m ago</p>
+            <p className="font-title-lg text-title-lg text-on-surface mt-1 truncate" title={sheetConfig.sheetName || 'Not Configured'}>
+              {sheetConfig.sheetName || 'Not Configured'}
+            </p>
           </div>
         </div>
 
@@ -286,7 +495,7 @@ export const Dashboard: React.FC = () => {
             </div>
             <div className="flex justify-between items-center">
               <span className="font-label-lg text-label-lg text-on-surface-variant">Audio Status:</span>
-              <StatusBadge status="Live" />
+              <StatusBadge status={voiceBroadcast.status === 'live' ? 'Live' : 'Inactive'} label={voiceBroadcast.status === 'live' ? 'Live' : 'Inactive'} />
             </div>
           </div>
         </Card>
@@ -299,57 +508,30 @@ export const Dashboard: React.FC = () => {
         </div>
         <div className="p-6">
           <div className="relative border-l border-outline-variant/50 ml-3 space-y-8">
-            {/* Item 1 */}
-            <div className="relative pl-6">
-              <span className="absolute -left-[9px] top-1 w-4 h-4 rounded-full bg-primary border-2 border-surface-container-lowest"></span>
-              <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-1">
-                <div>
-                  <h4 className="font-label-lg text-label-lg text-on-surface font-semibold">
-                    Batch processing completed
-                  </h4>
-                  <p className="font-body-md text-body-md text-on-surface-variant mt-1">
-                    Successfully sent {queue.filter(item => item.status === 'sent').length + 250} messages to WhatsApp list.
-                  </p>
+            {dashboardLogs.slice(0, 5).map((log) => (
+              <div key={log.id} className="relative pl-6">
+                <span className={`absolute -left-[9px] top-1 w-4 h-4 rounded-full border-2 border-surface-container-lowest ${
+                  log.status === 'sent' ? 'bg-primary' :
+                  log.status === 'failed' ? 'bg-error' : 'bg-surface-variant'
+                }`}></span>
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-1">
+                  <div>
+                    <h4 className="font-label-lg text-label-lg text-on-surface font-semibold">
+                      {log.name || 'System Event'} - {log.type}
+                    </h4>
+                    <p className="font-body-md text-body-md text-on-surface-variant mt-1">
+                      {log.reason}
+                    </p>
+                  </div>
+                  <span className="font-label-md text-label-md text-on-surface-variant shrink-0 font-mono text-xs">
+                    {log.createdAt}
+                  </span>
                 </div>
-                <span className="font-label-md text-label-md text-on-surface-variant shrink-0">
-                  10:45 AM
-                </span>
               </div>
-            </div>
-            {/* Item 2 */}
-            <div className="relative pl-6">
-              <span className="absolute -left-[9px] top-1 w-4 h-4 rounded-full bg-secondary-container border-2 border-surface-container-lowest"></span>
-              <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-1">
-                <div>
-                  <h4 className="font-label-lg text-label-lg text-on-surface font-semibold">
-                    Google Sheet Synced
-                  </h4>
-                  <p className="font-body-md text-body-md text-on-surface-variant mt-1">
-                    Detected {sheetConfig.pendingReminders} new rows in '{sheetConfig.sheetName}'.
-                  </p>
-                </div>
-                <span className="font-label-md text-label-md text-on-surface-variant shrink-0">
-                  10:30 AM
-                </span>
-              </div>
-            </div>
-            {/* Item 3 */}
-            <div className="relative pl-6">
-              <span className="absolute -left-[9px] top-1 w-4 h-4 rounded-full bg-surface-variant border-2 border-surface-container-lowest"></span>
-              <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-1">
-                <div>
-                  <h4 className="font-label-lg text-label-lg text-on-surface font-semibold">
-                    System Started
-                  </h4>
-                  <p className="font-body-md text-body-md text-on-surface-variant mt-1">
-                    Backend service initialized and connected to device.
-                  </p>
-                </div>
-                <span className="font-label-md text-label-md text-on-surface-variant shrink-0">
-                  08:00 AM
-                </span>
-              </div>
-            </div>
+            ))}
+            {dashboardLogs.length === 0 && (
+              <p className="text-xs text-on-surface-variant italic p-4">No recent activity logs available.</p>
+            )}
           </div>
         </div>
       </div>
