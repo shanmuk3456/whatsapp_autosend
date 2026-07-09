@@ -57,7 +57,7 @@ async def lifespan(app: FastAPI):
         existing_settings = db.query(SystemSettings).first()
         if not existing_settings:
             default_settings = SystemSettings(
-                backend_url="https://whatsappautosend-production.up.railway.app",
+                backend_url="https://whatsapp-autosend-backend.onrender.com",
                 polling_interval=15,
                 app_version="v2.4.1 (Stable Release)",
                 queue_gen_interval=6,

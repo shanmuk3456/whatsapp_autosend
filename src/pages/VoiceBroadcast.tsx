@@ -28,7 +28,7 @@ export const VoiceBroadcast: React.FC = () => {
   useEffect(() => {
     const loadAudioUrl = async () => {
       try {
-        const response = await axios.get('https://whatsappautosend-production.up.railway.app/api/worker/voice/active', {
+        const response = await axios.get('https://whatsapp-autosend-backend.onrender.com/api/worker/voice/active', {
           headers: {
             'X-API-KEY': 'SECRET_TOKEN_123',
           },
