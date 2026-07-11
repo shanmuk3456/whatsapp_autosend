@@ -172,7 +172,7 @@ export const Dashboard: React.FC = () => {
           <div className="text-center py-6 flex flex-col items-center justify-center">
             <span className="material-symbols-outlined text-[40px] text-outline mb-xs">campaign</span>
             <h4 className="font-title-md text-title-md text-on-surface mb-xs">No Active Campaigns</h4>
-            <p className="font-body-md text-body-md text-on-surface-variant mb-md max-w-sm mx-auto text-sm leading-relaxed">
+            <p className="font-body-md text-body-md text-on-surface-variant mb-md max-w-auto mx-auto text-sm leading-relaxed">
               There is currently no running or paused campaign. Create or run a campaign on the Campaigns page.
             </p>
             <Button
