@@ -55,6 +55,37 @@ class QueueGenerator:
         if not active_voice:
             raise ValueError("No active Voice Broadcast audio file found. Please upload an MP3 file.")
 
+        import os
+        # Verify active Excel file exists on disk
+        if active_excel and not os.path.exists(active_excel.filepath):
+            abs_path = os.path.abspath(active_excel.filepath)
+            log_fail = Logs(
+                recipient_name="System",
+                phone_number="Internal",
+                status="failed",
+                event_type=event_type,
+                details=f"Queue generation failed: Active Excel file is missing at path: {abs_path}. Please upload the file again.",
+                campaign_id=campaign_id
+            )
+            db.add(log_fail)
+            db.commit()
+            raise ValueError(f"Active Excel file is missing at path: {abs_path}. Please upload the file again.")
+            
+        # Verify active Voice file exists on disk
+        if active_voice and not os.path.exists(active_voice.filepath):
+            abs_path = os.path.abspath(active_voice.filepath)
+            log_fail = Logs(
+                recipient_name="System",
+                phone_number="Internal",
+                status="failed",
+                event_type=event_type,
+                details=f"Queue generation failed: Active Voice file is missing at path: {abs_path}. Please upload the file again.",
+                campaign_id=campaign_id
+            )
+            db.add(log_fail)
+            db.commit()
+            raise ValueError(f"Active Voice file is missing at path: {abs_path}. Please upload the file again.")
+
         # Step 1: Fetch Google Sheet and get in-memory candidate rows
         try:
             candidates = await SheetProcessor.fetch_and_parse(sheet_config.spreadsheet_url, sheet_config.sheet_name)
@@ -299,8 +330,8 @@ class QueueGenerator:
                         voice_file_id=active_voice.id,
                         excel_file_id=active_excel.id,
                         reminder_count=next_count,
-                        last_reminder_sent=datetime.utcnow(),
-                        next_reminder_time=datetime.utcnow() + datetime.timedelta(hours=rem_interval),
+                        last_reminder_sent=datetime.datetime.utcnow(),
+                        next_reminder_time=datetime.datetime.utcnow() + datetime.timedelta(hours=rem_interval),
                         campaign_id=campaign_id or (latest_job.campaign_id if latest_job else None),
                         campaign_status="active",
                         payment_status="pending",
@@ -353,7 +384,7 @@ class QueueGenerator:
         # Record QueueGenerationHistory
         history = QueueGenerationHistory(
             started_at=start_time,
-            completed_at=datetime.utcnow(),
+            completed_at=datetime.datetime.utcnow(),
             generated_tasks=queued_rows,
             failed_tasks=skipped_rows + unmatched_rows,
             trigger_type=trigger_type,
@@ -382,7 +413,7 @@ class QueueGenerator:
                 campaign.pending_panchayats = queued_rows
                 campaign.completed_panchayats = 0
                 campaign.failed_panchayats = skipped_rows + unmatched_rows
-                campaign.updated_at = datetime.utcnow()
+                campaign.updated_at = datetime.datetime.utcnow()
                 
         db.commit()
         

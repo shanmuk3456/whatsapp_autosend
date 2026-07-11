@@ -255,6 +255,23 @@ export const Dashboard: React.FC = () => {
               </div>
             </div>
 
+            {/* File Missing Error Callout Banner */}
+            {activeCampaign.status === 'Failed' && (
+              <div className="mb-6 p-4 bg-error-container/20 border border-error-container/40 rounded-xl text-on-error-container text-sm flex items-start gap-3">
+                <span className="material-symbols-outlined text-error shrink-0">error</span>
+                <div>
+                  <h4 className="font-semibold text-error mb-0.5">Campaign Execution Failed</h4>
+                  <p className="text-xs leading-relaxed text-on-surface-variant">
+                    {activeCampaign.campaign_health === 'Missing Excel File'
+                      ? 'Campaign failed: Active Excel file is missing. Please upload the file again.'
+                      : activeCampaign.campaign_health === 'Missing Voice File'
+                      ? 'Campaign failed: Active Voice file is missing. Please upload the file again.'
+                      : `Campaign failed: ${activeCampaign.campaign_health}`}
+                  </p>
+                </div>
+              </div>
+            )}
+
             {/* Campaign Metrics grid */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
               <div className="space-y-1">
@@ -264,7 +281,8 @@ export const Dashboard: React.FC = () => {
                     status={
                       activeCampaign.status === 'Running' || activeCampaign.status === 'Waiting' || activeCampaign.status === 'Dispatching' || activeCampaign.status === 'GeneratingQueue' || activeCampaign.status === 'CheckingPayments' ? 'Live' :
                       activeCampaign.status === 'Paused' ? 'Warning' :
-                      activeCampaign.status === 'Completed' ? 'Completed' : 'Stopped'
+                      activeCampaign.status === 'Completed' ? 'Completed' :
+                      activeCampaign.status === 'Failed' ? 'failed' : 'Stopped'
                     }
                     label={activeCampaign.status}
                   />

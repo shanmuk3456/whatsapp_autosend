@@ -221,7 +221,12 @@ async def run_campaign_now(
     if not campaign:
         raise HTTPException(status_code=404, detail="Campaign not found.")
         
-    await execute_campaign_scheduler_cycle(id, db)
+    try:
+        await execute_campaign_scheduler_cycle(id, db)
+    except FileNotFoundError as fnf:
+        raise HTTPException(status_code=400, detail=str(fnf))
+    except Exception as ex:
+        raise HTTPException(status_code=400, detail=f"Failed execution cycle: {str(ex)}")
     
     db.refresh(campaign)
     return campaign
@@ -236,6 +241,34 @@ def start_campaign(
     if not campaign:
         raise HTTPException(status_code=404, detail="Campaign not found.")
         
+    import os
+    # Get active or linked Excel & Voice files
+    excel_id = campaign.excel_file_id
+    if not excel_id:
+        active_excel = db.query(ExcelFiles).filter(ExcelFiles.is_active == True).first()
+    else:
+        active_excel = db.query(ExcelFiles).filter(ExcelFiles.id == excel_id).first()
+        
+    voice_id = campaign.voice_file_id
+    if not voice_id:
+        active_voice = db.query(VoiceFiles).filter(VoiceFiles.is_active == True).first()
+    else:
+        active_voice = db.query(VoiceFiles).filter(VoiceFiles.id == voice_id).first()
+        
+    if not active_excel or not os.path.exists(active_excel.filepath):
+        abs_path = os.path.abspath(active_excel.filepath) if active_excel else "None"
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot start campaign: Active Excel file is missing at path: {abs_path}. Please upload the file again."
+        )
+        
+    if not active_voice or not os.path.exists(active_voice.filepath):
+        abs_path = os.path.abspath(active_voice.filepath) if active_voice else "None"
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot start campaign: Active Voice file is missing at path: {abs_path}. Please upload the file again."
+        )
+
     campaign.status = "Running"
     campaign.started_at = datetime.utcnow()
     campaign.updated_at = datetime.utcnow()

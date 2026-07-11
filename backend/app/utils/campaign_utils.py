@@ -119,6 +119,41 @@ async def execute_campaign_scheduler_cycle(campaign_id: int, db: Session):
             db.commit()
             return
 
+        import os
+        # 1. Verify Excel file exists on disk
+        if active_excel and not os.path.exists(active_excel.filepath):
+            abs_path = os.path.abspath(active_excel.filepath)
+            campaign.status = "Failed"
+            campaign.campaign_health = "Missing Excel File"
+            log = Logs(
+                recipient_name="System",
+                phone_number="Internal",
+                status="failed",
+                event_type="Auto Scheduler",
+                details=f"Campaign failed: Active Excel file is missing at path: {abs_path}. Please upload the file again.",
+                campaign_id=campaign.id
+            )
+            db.add(log)
+            db.commit()
+            raise FileNotFoundError(f"Active Excel file is missing at path: {abs_path}. Please upload the file again.")
+            
+        # 2. Verify Voice file exists on disk
+        if active_voice and not os.path.exists(active_voice.filepath):
+            abs_path = os.path.abspath(active_voice.filepath)
+            campaign.status = "Failed"
+            campaign.campaign_health = "Missing Voice File"
+            log = Logs(
+                recipient_name="System",
+                phone_number="Internal",
+                status="failed",
+                event_type="Auto Scheduler",
+                details=f"Campaign failed: Active Voice file is missing at path: {abs_path}. Please upload the file again.",
+                campaign_id=campaign.id
+            )
+            db.add(log)
+            db.commit()
+            raise FileNotFoundError(f"Active Voice file is missing at path: {abs_path}. Please upload the file again.")
+
         # 1. Fetch latest Google Sheet (Payment check)
         try:
             candidates = await SheetProcessor.fetch_and_parse(sheet_config.spreadsheet_url, sheet_config.sheet_name)

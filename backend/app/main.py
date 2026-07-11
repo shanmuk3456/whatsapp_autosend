@@ -87,6 +87,43 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
         
+    # Scan all registered Excel and Voice records and log missing files
+    db_scan = SessionLocal()
+    try:
+        import os
+        excels = db_scan.query(ExcelFiles).all()
+        for f in excels:
+            if not os.path.exists(f.filepath):
+                abs_path = os.path.abspath(f.filepath)
+                print(f"Startup Scan Warning: Registered Excel file '{f.filename}' (ID: {f.id}) is missing from disk at: {abs_path}")
+                log = Logs(
+                    recipient_name="System",
+                    phone_number="Internal",
+                    status="warning",
+                    event_type="Startup Validation",
+                    details=f"Missing Excel File on startup: '{f.filename}' (ID: {f.id}) is missing at: {abs_path}. Please re-upload."
+                )
+                db_scan.add(log)
+                
+        voices = db_scan.query(VoiceFiles).all()
+        for f in voices:
+            if not os.path.exists(f.filepath):
+                abs_path = os.path.abspath(f.filepath)
+                print(f"Startup Scan Warning: Registered Voice file '{f.filename}' (ID: {f.id}) is missing from disk at: {abs_path}")
+                log = Logs(
+                    recipient_name="System",
+                    phone_number="Internal",
+                    status="warning",
+                    event_type="Startup Validation",
+                    details=f"Missing Voice File on startup: '{f.filename}' (ID: {f.id}) is missing at: {abs_path}. Please re-upload."
+                )
+                db_scan.add(log)
+        db_scan.commit()
+    except Exception as scan_ex:
+        print("Startup file verification scan failed:", scan_ex)
+    finally:
+        db_scan.close()
+        
     # Start background scheduler task
     scheduler_task = asyncio.create_task(auto_queue_scheduler())
     
