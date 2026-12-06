@@ -47,8 +47,7 @@ def get_dashboard_summary(db: Session = Depends(get_db)):
     sent_today = db.query(Queue).filter(Queue.status == "sent", Queue.updated_at >= today_start).count()
     failed_today = db.query(Queue).filter(Queue.status == "failed", Queue.updated_at >= today_start).count()
     
-    active_voice = db.query(VoiceFiles).filter(VoiceFiles.is_active == True).first()
-    voice_name = active_voice.filename if active_voice else "No Active Audio"
+    voice_name = "Not Required"
     
     active_sheet = db.query(GoogleSheetConfiguration).first()
     sheet_name = active_sheet.sheet_name if active_sheet else "Not Configured"
@@ -302,7 +301,26 @@ async def manual_generate_queue(
             Campaign.status.in_(["Running", "Waiting", "Dispatching", "GeneratingQueue", "CheckingPayments"])
         ).first()
         if not active:
-            raise HTTPException(status_code=400, detail="No active running campaign found to generate queue for.")
+            active_excel = db.query(ExcelFiles).filter(ExcelFiles.is_active == True).first()
+            active_sheet = db.query(GoogleSheetConfiguration).first()
+            if not active_excel or not active_sheet:
+                raise HTTPException(status_code=400, detail="Please upload the Secretary Directory Excel and configure a Google Sheet first.")
+            active = Campaign(
+                campaign_code=f"AUTO-{int(datetime.datetime.utcnow().timestamp())}",
+                campaign_name="Progress Check",
+                campaign_type="Progress Check",
+                google_sheet_config_id=active_sheet.id,
+                excel_file_id=active_excel.id,
+                reminder_interval_value=6,
+                reminder_interval_unit="hours",
+                max_reminders=4,
+                scheduler_enabled=False,
+                status="Running",
+                started_at=datetime.datetime.utcnow(),
+            )
+            db.add(active)
+            db.commit()
+            db.refresh(active)
         target_id = active.id
     await execute_campaign_scheduler_cycle(target_id, db)
     return {"status": "success", "campaign_id": target_id}
@@ -623,6 +641,7 @@ async def get_sheet_config(db: Session = Depends(get_db)):
 @router.post("/progress/check")
 def check_progress_excel(
     file: UploadFile = File(...),
+    queue: bool = False,
     db: Session = Depends(get_db),
     api_key: str = Depends(verify_api_key)
 ):
@@ -642,6 +661,36 @@ def check_progress_excel(
         progress_rows = SheetProcessor.parse_excel(temp_path)
         directory, _, _ = ExcelProcessor.load_secretary_directory(active_excel.filepath)
         result = match_directory_with_progress(directory, progress_rows)
+
+        if queue:
+            queued_count = 0
+            for item in result["attention_required"]:
+                phone = item["mobile_number"]
+                if not phone or not ExcelProcessor.validate_phone(phone):
+                    continue
+                exists = db.query(Queue).filter(
+                    Queue.name == item["panchayat_name"],
+                    Queue.status.in_(["pending", "processing"])
+                ).first()
+                if exists:
+                    continue
+                db.add(Queue(
+                    name=item["panchayat_name"],
+                    phone=phone,
+                    secretary_name=item["panchayat_secretary_name"],
+                    completion_status=item["completion_status"],
+                    status="pending",
+                    source_row=item["source_row"],
+                    sheet_name=file.filename,
+                    excel_file_id=active_excel.id,
+                    reminder_count=1,
+                    campaign_status="active",
+                    payment_status="pending",
+                ))
+                queued_count += 1
+            db.commit()
+            result["queued_count"] = queued_count
+
         return result
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))

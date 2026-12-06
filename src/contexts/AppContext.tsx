@@ -1,12 +1,11 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import type { QueueItem, GoogleSheetConfiguration, VoiceBroadcast, SystemSettings, BackendHealth, Campaign, CampaignSummary } from '../types';
+import type { QueueItem, GoogleSheetConfiguration, SystemSettings, BackendHealth, Campaign, CampaignSummary } from '../types';
 import {
   healthService,
   settingsService,
   queueService,
   sheetService,
   excelService,
-  voiceService,
   dashboardService,
   registerToastHandler,
   triggerToast,
@@ -22,7 +21,6 @@ interface ToastInfo {
 interface AppContextProps {
   settings: SystemSettings;
   health: BackendHealth;
-  voiceBroadcast: VoiceBroadcast;
   sheetConfig: GoogleSheetConfiguration;
   queue: QueueItem[];
   contacts: any[];
@@ -39,7 +37,6 @@ interface AppContextProps {
   testConnection: (url: string) => Promise<boolean>;
   validateSheet: (url: string, sheetName?: string) => Promise<boolean>;
   uploadExcel: (file: File) => Promise<void>;
-  uploadAudio: (file: File) => Promise<void>;
   clearQueue: () => Promise<void>;
   runQueue: () => Promise<void>;
   generateQueue: (campaignId?: number) => Promise<any>;
@@ -77,15 +74,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     currentTime: '',
     connectedDeviceName: 'Pixel 7 Pro',
   });
-  
-  const [voiceBroadcast, setVoiceBroadcast] = useState<VoiceBroadcast>({
-    filename: 'No Active Audio',
-    duration: '00:00',
-    uploadDate: '-',
-    fileSize: '-',
-    status: 'inactive',
-  });
-  
+
   const [sheetConfig, setSheetConfig] = useState<GoogleSheetConfiguration>({
     url: '',
     status: 'disconnected',
@@ -154,8 +143,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Refresh Dashboard Summary
   const refreshDashboard = useCallback(async () => {
     try {
-      const [loadedVoice, loadedSheetConfig, summary] = await Promise.all([
-        voiceService.getBroadcastAudio(),
+      const [loadedSheetConfig, summary] = await Promise.all([
         sheetService.getConfig(),
         dashboardService.getDashboardSummary(),
       ]);
@@ -167,7 +155,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         messagesSentToday: summary.messagesSentToday,
         failedMessages: summary.failedMessages,
       });
-      setVoiceBroadcast(loadedVoice);
       setSheetConfig(loadedSheetConfig);
     } catch (err) {
       console.error('Failed to refresh dashboard metadata:', err);
@@ -291,18 +278,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsRequestPending(false);
     }
   }, [refreshActiveExcel, refreshContacts, refreshDashboard]);
-
-  const uploadAudio = useCallback(async (file: File) => {
-    setIsRequestPending(true);
-    try {
-      const updatedAudio = await voiceService.uploadAudio(file);
-      setVoiceBroadcast(updatedAudio);
-      await refreshDashboard();
-      triggerToast(`Voice uploaded: ${updatedAudio.filename} (${updatedAudio.fileSize})`, 'success');
-    } finally {
-      setIsRequestPending(false);
-    }
-  }, [refreshDashboard]);
 
   const clearQueue = useCallback(async () => {
     setIsRequestPending(true);
@@ -462,7 +437,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       value={{
         settings,
         health,
-        voiceBroadcast,
         sheetConfig,
         queue,
         contacts,
@@ -476,7 +450,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         testConnection,
         validateSheet,
         uploadExcel,
-        uploadAudio,
         clearQueue,
         runQueue,
         generateQueue,

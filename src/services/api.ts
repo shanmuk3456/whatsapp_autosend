@@ -1,4 +1,4 @@
-import type { QueueItem, GoogleSheetConfiguration, VoiceBroadcast, SystemSettings, BackendHealth, Campaign, CampaignSummary } from '../types';
+import type { QueueItem, GoogleSheetConfiguration, SystemSettings, BackendHealth, Campaign, CampaignSummary } from '../types';
 
 let toastHandler: ((message: string, type: 'success' | 'error' | 'info' | 'warning') => void) | null = null;
 
@@ -14,7 +14,7 @@ export const triggerToast = (message: string, type: 'success' | 'error' | 'info'
   }
 };
 
-const BASE_URL = 'https://whatsapp-autosend-backend.onrender.com';
+const BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://whatsapp-autosend-backend.onrender.com';
 
 async function request<T = any>(
   path: string,
@@ -137,11 +137,7 @@ export const excelService = {
   uploadExcel: async (file: File) => {
     const formData = new FormData();
     formData.append('file', file);
-    const r = await api.post('/api/admin/excel/upload', formData, {
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
-    });
+    const r = await api.post('/api/admin/excel/upload', formData);
     return r.data;
   },
   getContacts: async () => {
@@ -154,51 +150,14 @@ export const excelService = {
   },
 };
 
-export const voiceService = {
-  uploadAudio: async (file: File): Promise<VoiceBroadcast> => {
+export const progressService = {
+  checkProgressExcel: async (file: File, queue: boolean = true) => {
     const formData = new FormData();
     formData.append('file', file);
-    const r = await api.post('/api/admin/voice/upload', formData, {
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
+    const r = await api.post('/api/admin/progress/check', formData, {
+      params: { queue },
     });
-    return {
-      filename: r.data.filename,
-      duration: r.data.duration,
-      uploadDate: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-      fileSize: r.data.fileSize,
-      status: 'live',
-    };
-  },
-  getBroadcastAudio: async (): Promise<VoiceBroadcast> => {
-    try {
-      const r = await api.get('/api/admin/voice/active');
-      if (!r.data) {
-        return {
-          filename: 'No Active Audio',
-          duration: '00:00',
-          uploadDate: '-',
-          fileSize: '-',
-          status: 'inactive',
-        };
-      }
-      return {
-        filename: r.data.filename,
-        duration: r.data.duration,
-        uploadDate: new Date(r.data.uploaded_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        fileSize: r.data.filesize,
-        status: r.data.is_active ? 'live' : 'inactive',
-      };
-    } catch {
-      return {
-        filename: 'No Active Audio',
-        duration: '00:00',
-        uploadDate: '-',
-        fileSize: '-',
-        status: 'inactive',
-      };
-    }
+    return r.data;
   },
 };
 

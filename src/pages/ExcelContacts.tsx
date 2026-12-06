@@ -1,12 +1,16 @@
 import React, { useState, useRef } from 'react';
 import { useApp } from '../contexts/AppContext';
 import { Card, Button, StatusBadge } from '../components/UI';
+import { progressService, triggerToast } from '../services/api';
 
 export const ExcelContacts: React.FC = () => {
-  const { contacts, uploadExcel, isRequestPending, activeExcel, refreshActiveExcel, refreshContacts } = useApp();
+  const { contacts, uploadExcel, isRequestPending, activeExcel, refreshActiveExcel, refreshContacts, refreshQueue } = useApp();
   const [searchQuery, setSearchQuery] = useState('');
   const [isUploading, setIsUploading] = useState(false);
+  const [isCheckingProgress, setIsCheckingProgress] = useState(false);
+  const [progressResult, setProgressResult] = useState<any>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const progressInputRef = useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
     refreshActiveExcel();
@@ -26,14 +30,38 @@ export const ExcelContacts: React.FC = () => {
     fileInputRef.current?.click();
   };
 
+  const handleCheckProgressClick = () => {
+    progressInputRef.current?.click();
+  };
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (file) {
       setIsUploading(true);
       try {
         await uploadExcel(file);
       } finally {
         setIsUploading(false);
+      }
+    }
+  };
+
+  const handleProgressFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) {
+      setIsCheckingProgress(true);
+      try {
+        const res = await progressService.checkProgressExcel(file, true);
+        setProgressResult(res);
+        await refreshQueue();
+        triggerToast(
+          `Checked ${file.name}: ${res.counts?.attention_required ?? 0} require attention (${res.queued_count ?? 0} queued for mobile app).`,
+          'success'
+        );
+      } finally {
+        setIsCheckingProgress(false);
       }
     }
   };
@@ -48,7 +76,7 @@ export const ExcelContacts: React.FC = () => {
             Manage and sync your contact lists for broadcast campaigns.
           </p>
         </div>
-        <div className="flex items-center">
+        <div className="flex items-center gap-3">
           <input
             type="file"
             ref={fileInputRef}
@@ -56,14 +84,30 @@ export const ExcelContacts: React.FC = () => {
             accept=".xlsx,.xls"
             onChange={handleFileChange}
           />
+          <input
+            type="file"
+            ref={progressInputRef}
+            className="hidden"
+            accept=".xlsx,.xls"
+            onChange={handleProgressFileChange}
+          />
+          <Button
+            variant="outline"
+            icon="fact_check"
+            isLoading={isCheckingProgress}
+            disabled={isRequestPending || isCheckingProgress}
+            onClick={handleCheckProgressClick}
+          >
+            {isCheckingProgress ? 'Checking...' : 'Check Progress Excel'}
+          </Button>
           <Button
             variant="primary"
             icon="upload_file"
             isLoading={isUploading}
-            disabled={isRequestPending}
+            disabled={isRequestPending || isCheckingProgress}
             onClick={handleUploadExcel}
           >
-            {isUploading ? 'Uploading...' : 'Upload Excel'}
+            {isUploading ? 'Uploading...' : 'Upload Directory'}
           </Button>
         </div>
       </div>
@@ -230,6 +274,48 @@ export const ExcelContacts: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {progressResult && (
+        <Card title={`Progress Check Results (${progressResult.counts?.attention_required ?? 0} Requiring Attention)`} icon="fact_check">
+          <div className="flex flex-wrap gap-4 mb-4 text-sm">
+            <span>Directory: <strong>{progressResult.counts?.total_directory ?? 0}</strong></span>
+            <span className="text-error">Missing: <strong>{progressResult.counts?.missing ?? 0}</strong></span>
+            <span className="text-warning">Incomplete: <strong>{progressResult.counts?.incomplete ?? 0}</strong></span>
+            <span className="text-primary">Completed: <strong>{progressResult.counts?.completed ?? 0}</strong></span>
+          </div>
+          <div className="overflow-x-auto border border-outline-variant/30 rounded-lg">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-surface-container-low border-b border-outline-variant/30 text-xs uppercase text-on-surface-variant">
+                  <th className="py-2 px-4">Panchayat Secretary Name</th>
+                  <th className="py-2 px-4">Panchayat Name</th>
+                  <th className="py-2 px-4">Mobile Number</th>
+                  <th className="py-2 px-4">Status</th>
+                  <th className="py-2 px-4">Missing / Incomplete Fields</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-outline-variant/20 text-sm">
+                {(progressResult.attention_required || []).map((row: any, idx: number) => (
+                  <tr key={idx}>
+                    <td className="py-2 px-4">{row.panchayat_secretary_name || '-'}</td>
+                    <td className="py-2 px-4 font-medium">{row.panchayat_name}</td>
+                    <td className="py-2 px-4 font-mono">{row.mobile_number}</td>
+                    <td className="py-2 px-4"><StatusBadge status={row.completion_status} /></td>
+                    <td className="py-2 px-4 text-on-surface-variant">{(row.missing_fields || []).join(', ')}</td>
+                  </tr>
+                ))}
+                {(progressResult.attention_required || []).length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="py-4 text-center text-on-surface-variant">
+                      All Panchayats in the directory are completed.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
     </div>
   );
 };

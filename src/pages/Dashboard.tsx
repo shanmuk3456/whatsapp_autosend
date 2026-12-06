@@ -9,12 +9,10 @@ export const Dashboard: React.FC = () => {
   const {
     health,
     sheetConfig,
-    voiceBroadcast,
     queue,
     runQueue,
     generateQueue,
     uploadExcel,
-    uploadAudio,
     refreshDashboard,
     isRequestPending,
     pauseCampaign,
@@ -24,7 +22,6 @@ export const Dashboard: React.FC = () => {
   } = useApp();
 
   const [isExcelUploading, setIsExcelUploading] = useState(false);
-  const [isVoiceUploading, setIsVoiceUploading] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
   const [isPausing, setIsPausing] = useState(false);
@@ -33,7 +30,6 @@ export const Dashboard: React.FC = () => {
   const [dashboardLogs, setDashboardLogs] = useState<any[]>([]);
 
   const excelInputRef = useRef<HTMLInputElement>(null);
-  const voiceInputRef = useRef<HTMLInputElement>(null);
   const activeCampaign = campaigns.find(c => c.status === 'Running' || c.status === 'Paused') || campaigns[0];
 
   // Statistics derived from queue state and health metrics
@@ -59,10 +55,6 @@ export const Dashboard: React.FC = () => {
     excelInputRef.current?.click();
   };
 
-  const handleUploadVoiceClick = () => {
-    voiceInputRef.current?.click();
-  };
-
   const handleExcelFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
@@ -71,18 +63,6 @@ export const Dashboard: React.FC = () => {
         await uploadExcel(file);
       } finally {
         setIsExcelUploading(false);
-      }
-    }
-  };
-
-  const handleVoiceFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setIsVoiceUploading(true);
-      try {
-        await uploadAudio(file);
-      } finally {
-        setIsVoiceUploading(false);
       }
     }
   };
@@ -106,13 +86,6 @@ export const Dashboard: React.FC = () => {
             accept=".xlsx,.xls"
             onChange={handleExcelFileChange}
           />
-          <input
-            type="file"
-            ref={voiceInputRef}
-            className="hidden"
-            accept=".mp3,.wav,audio/*"
-            onChange={handleVoiceFileChange}
-          />
           <Button
             variant="outline"
             icon="upload_file"
@@ -121,15 +94,6 @@ export const Dashboard: React.FC = () => {
             onClick={handleUploadExcelClick}
           >
             {isExcelUploading ? 'Uploading...' : 'Upload Excel'}
-          </Button>
-          <Button
-            variant="outline"
-            icon="volume_up"
-            isLoading={isVoiceUploading}
-            disabled={isRequestPending}
-            onClick={handleUploadVoiceClick}
-          >
-            {isVoiceUploading ? 'Uploading...' : 'Upload Voice'}
           </Button>
           <Button
             variant="outline"
@@ -264,7 +228,6 @@ export const Dashboard: React.FC = () => {
                   <p className="text-xs leading-relaxed text-on-surface-variant">
                     {({
                       'Missing Excel File': 'Campaign failed: Active Excel file is missing. Please upload the file again.',
-                      'Missing Voice File': 'Campaign failed: Active Voice file is missing. Please upload the file again.',
                     } as Record<string, string>)[activeCampaign.campaign_health] || `Campaign failed: ${activeCampaign.campaign_health}`}
                   </p>
                 </div>
@@ -485,34 +448,6 @@ export const Dashboard: React.FC = () => {
             </div>
             <div className="text-xs text-on-surface-variant border-t border-outline-variant/20 pt-sm truncate">
               {sheetConfig.url}
-            </div>
-          </div>
-        </Card>
-
-        {/* Card 2: Current Voice Broadcast */}
-        <Card title="Current Voice Broadcast" icon="graphic_eq" iconColorClass="text-primary">
-          <div className="space-y-md">
-            <div className="flex justify-between items-center">
-              <span className="font-label-lg text-label-lg text-on-surface-variant">Filename:</span>
-              <span className="font-body-md text-body-md text-on-surface font-semibold truncate max-w-[200px]" title={voiceBroadcast.filename}>
-                {voiceBroadcast.filename}
-              </span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="font-label-lg text-label-lg text-on-surface-variant">Duration:</span>
-              <span className="font-body-md text-body-md text-on-surface font-semibold">
-                {voiceBroadcast.duration}
-              </span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="font-label-lg text-label-lg text-on-surface-variant">Upload Date:</span>
-              <span className="font-body-md text-body-md text-on-surface font-semibold">
-                {voiceBroadcast.uploadDate}
-              </span>
-            </div>
-            <div className="flex justify-between items-center">
-              <span className="font-label-lg text-label-lg text-on-surface-variant">Audio Status:</span>
-              <StatusBadge status={voiceBroadcast.status === 'live' ? 'Live' : 'Inactive'} label={voiceBroadcast.status === 'live' ? 'Live' : 'Inactive'} />
             </div>
           </div>
         </Card>

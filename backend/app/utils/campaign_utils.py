@@ -23,11 +23,10 @@ def resolve_active_files(db: Session, excel_id=None, voice_id=None):
     voice = db.query(VoiceFiles).filter(VoiceFiles.id == voice_id).first() if voice_id else db.query(VoiceFiles).filter(VoiceFiles.is_active == True).first()
     return excel, voice
 
-def assert_active_files(excel, voice):
-    for f, kind in ((excel, "Excel"), (voice, "Voice")):
-        if not f or not os.path.exists(f.filepath):
-            path = os.path.abspath(f.filepath) if f else "None"
-            raise HTTPException(status_code=400, detail=f"Active {kind} file is missing at path: {path}. Please upload the file again.")
+def assert_active_files(excel, voice=None):
+    if not excel or not os.path.exists(excel.filepath):
+        path = os.path.abspath(excel.filepath) if excel else "None"
+        raise HTTPException(status_code=400, detail=f"Active Excel file is missing at path: {path}. Please upload the file again.")
 
 def update_campaign_stats(db: Session, campaign_id: int):
     campaign = db.query(Campaign).filter(Campaign.id == campaign_id).first()
@@ -117,28 +116,27 @@ async def execute_campaign_scheduler_cycle(campaign_id: int, db: Session):
         sheet_config = db.query(GoogleSheetConfiguration).filter(GoogleSheetConfiguration.id == campaign.google_sheet_config_id).first() or db.query(GoogleSheetConfiguration).first()
         active_excel, active_voice = resolve_active_files(db, campaign.excel_file_id, campaign.voice_file_id)
             
-        if not sheet_config or not active_excel or not active_voice:
+        if not sheet_config or not active_excel:
             campaign.status = original_status
             campaign.campaign_health = "Worker Offline" if WorkerTracker.get_status() == "disconnected" else "Healthy"
             db.commit()
             return
 
-        for f, kind in ((active_excel, "Excel"), (active_voice, "Voice")):
-            if not f or not os.path.exists(f.filepath):
-                abs_path = os.path.abspath(f.filepath) if f else "None"
-                campaign.status = "Failed"
-                campaign.campaign_health = f"Missing {kind} File"
-                log = Logs(
-                    recipient_name="System",
-                    phone_number="Internal",
-                    status="failed",
-                    event_type="Auto Scheduler",
-                    details=f"Campaign failed: Active {kind} file is missing at path: {abs_path}. Please upload the file again.",
-                    campaign_id=campaign.id
-                )
-                db.add(log)
-                db.commit()
-                raise HTTPException(status_code=400, detail=f"Active {kind} file is missing at path: {abs_path}. Please upload the file again.")
+        if not os.path.exists(active_excel.filepath):
+            abs_path = os.path.abspath(active_excel.filepath)
+            campaign.status = "Failed"
+            campaign.campaign_health = "Missing Excel File"
+            log = Logs(
+                recipient_name="System",
+                phone_number="Internal",
+                status="failed",
+                event_type="Auto Scheduler",
+                details=f"Campaign failed: Active Excel file is missing at path: {abs_path}. Please upload the file again.",
+                campaign_id=campaign.id
+            )
+            db.add(log)
+            db.commit()
+            raise HTTPException(status_code=400, detail=f"Active Excel file is missing at path: {abs_path}. Please upload the file again.")
 
         # 1. Fetch latest Google Sheet (Payment check)
         try:
@@ -293,7 +291,7 @@ async def execute_campaign_scheduler_cycle(campaign_id: int, db: Session):
                         status="pending",
                         source_row=str(source_row),
                         sheet_name=sheet_config.sheet_name,
-                        voice_file_id=active_voice.id,
+                        voice_file_id=active_voice.id if active_voice else None,
                         excel_file_id=active_excel.id,
                         reminder_count=new_number,
                         last_reminder_sent=now,

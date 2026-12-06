@@ -9,7 +9,6 @@ import { Dashboard } from './pages/Dashboard';
 import { Campaigns } from './pages/Campaigns';
 import { GoogleSheet } from './pages/GoogleSheet';
 import { ExcelContacts } from './pages/ExcelContacts';
-import { VoiceBroadcast } from './pages/VoiceBroadcast';
 import { Queue } from './pages/Queue';
 import { Logs } from './pages/Logs';
 import { Settings } from './pages/Settings';
@@ -26,7 +25,6 @@ export const App: React.FC = () => {
                 <Route path="/campaigns" element={<Campaigns />} />
                 <Route path="/sheet" element={<GoogleSheet />} />
                 <Route path="/excel" element={<ExcelContacts />} />
-                <Route path="/voice" element={<VoiceBroadcast />} />
                 <Route path="/queue" element={<Queue />} />
                 <Route path="/logs" element={<Logs />} />
                 <Route path="/settings" element={<Settings />} />

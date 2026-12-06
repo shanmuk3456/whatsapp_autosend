@@ -56,7 +56,7 @@ def get_tasks(
                 id=item.id,
                 name=item.name,
                 phone=item.phone,
-                voiceFileDownloadUrl="/api/worker/voice/active",
+                voiceFileDownloadUrl="",
                 sourceRow=item.source_row,
                 panchayatSecretaryName=item.secretary_name,
                 panchayatName=item.name,

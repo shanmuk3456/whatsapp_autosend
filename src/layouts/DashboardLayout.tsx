@@ -16,7 +16,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
     { label: 'Campaigns', icon: 'campaign', href: '/campaigns' },
     { label: 'Google Sheet', icon: 'table_chart', href: '/sheet' },
     { label: 'Excel Contacts', icon: 'contact_page', href: '/excel' },
-    { label: 'Voice Broadcast', icon: 'mic', href: '/voice' },
     { label: 'Queue', icon: 'schedule', href: '/queue' },
     { label: 'Logs', icon: 'list_alt', href: '/logs' },
     { label: 'Settings', icon: 'settings', href: '/settings' },
@@ -28,7 +27,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) =>
       case '/campaigns': return 'Campaigns Management';
       case '/sheet': return 'Google Sheet Integration';
       case '/excel': return 'Excel Contacts';
-      case '/voice': return 'Voice Broadcast';
       case '/queue': return 'Queue Management';
       case '/logs': return 'System Logs & Activity';
       case '/settings': return 'System Settings';

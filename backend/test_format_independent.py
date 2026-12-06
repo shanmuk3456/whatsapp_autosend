@@ -250,3 +250,30 @@ async def test_api_end_to_end_with_reporter_tasks(mock_get, tmp_path):
     assert by_gp["Ramapuram"]["panchayatSecretaryName"] == "Lakshmi Narayana"
     assert by_gp["Ramapuram"]["mobileNumber"] == "+919849033344"
     assert by_gp["Ramapuram"]["completionStatus"] == "missing"
+
+
+def test_no_voice_required_and_progress_check_queues_for_mobile(tmp_path):
+    client.delete("/api/admin/queue", headers=HEADERS)
+    progress_excel = _write_excel(
+        str(tmp_path / "mobile_queue_progress.xlsx"),
+        ["GP Name", "Submission Status"],
+        [
+            ["Komali", "Completed"],
+            ["Anaparthi", "Pending"],
+        ],
+    )
+    with open(progress_excel, "rb") as f:
+        r_check = client.post(
+            "/api/admin/progress/check?queue=true",
+            files={"file": ("mobile_queue_progress.xlsx", f, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            headers=HEADERS,
+        )
+    assert r_check.status_code == 200
+    data = r_check.json()
+    assert data["queued_count"] >= 1
+
+    r_tasks = client.get("/api/worker/tasks", headers=HEADERS)
+    assert r_tasks.status_code == 200
+    tasks = r_tasks.json()["tasks"]
+    assert len(tasks) >= 1
+    assert all(t["voiceFileDownloadUrl"] == "" for t in tasks)
