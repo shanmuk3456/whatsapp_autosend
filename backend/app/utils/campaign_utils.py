@@ -211,6 +211,7 @@ async def execute_campaign_scheduler_cycle(campaign_id: int, db: Session):
                     rec.secretary_name = item["panchayat_secretary_name"]
                     rec.phone_number = item["mobile_number"] or rec.phone_number
                     rec.completion_status = item["completion_status"]
+                    rec.status = default_status
                     rec.updated_at = datetime.utcnow()
                 return rec
 
@@ -258,108 +259,48 @@ async def execute_campaign_scheduler_cycle(campaign_id: int, db: Session):
             db.commit()
             return
 
-        # 3. Campaign Reminder Generation Cycle
+        # 3. Replace Queue with current attention-required Panchayats (no stale pending records)
         campaign.status = "GeneratingQueue"
         db.commit()
-        
+
         try:
-            # Query recipients eligible for a reminder in this campaign
-            # Eligible if in status Pending or Waiting, has not exceeded max, and interval has passed
             now = datetime.utcnow()
+            db.query(Queue).filter(Queue.campaign_id == campaign.id).delete()
             recipients = db.query(CampaignRecipient).filter(
                 CampaignRecipient.campaign_id == campaign.id,
-                CampaignRecipient.status.in_(["Pending", "Waiting"]),
-                CampaignRecipient.last_reminder_number < campaign.max_reminders
+                CampaignRecipient.status.in_(["Pending", "Waiting", "Dispatching"]),
             ).all()
 
             for rec in recipients:
-                # Check reminder interval duration constraint
-                if rec.last_reminder_time:
-                    elapsed = now - rec.last_reminder_time
-                    if elapsed < timedelta(hours=campaign.reminder_interval_value):
-                        continue # Interval not reached
-                
-                # Verify no duplicate active queue task already exists
-                active_exists = db.query(Queue).filter(
-                    Queue.campaign_id == campaign.id,
-                    Queue.name == rec.recipient_name,
-                    Queue.status.in_(["pending", "processing"])
-                ).count() > 0
-                
-                if active_exists:
-                    continue # Already queued or active
-                    
                 if rec.phone_number == "Unknown" or not ExcelProcessor.validate_phone(rec.phone_number):
-                    continue # Invalid number
-                
-                # Single transaction wrapping Queue creation, ReminderHistory creation, and CampaignRecipient updates
-                try:
-                    new_number = rec.last_reminder_number + 1
-                    
-                    # 1. Create Queue Entry
-                    # Find sheet row number if possible
-                    norm_rec = ExcelProcessor.normalize_panchayat_name(rec.recipient_name)
-                    matching_row = next(
-                        (item for item in candidates if item.get("normalized_name") == norm_rec),
-                        None,
-                    )
-                    source_row = matching_row["source_row"] if matching_row else ("Missing" if rec.completion_status == "missing" else "Row 1")
+                    continue
 
-                    new_job = Queue(
-                        name=rec.recipient_name,
-                        phone=rec.phone_number,
-                        secretary_name=rec.secretary_name,
-                        completion_status=rec.completion_status,
-                        status="pending",
-                        source_row=str(source_row),
-                        sheet_name=sheet_config.sheet_name,
-                        voice_file_id=active_voice.id if active_voice else None,
-                        excel_file_id=active_excel.id,
-                        reminder_count=new_number,
-                        last_reminder_sent=now,
-                        next_reminder_time=now + timedelta(hours=campaign.reminder_interval_value),
-                        campaign_id=campaign.id,
-                        campaign_status="active",
-                        payment_status="pending",
-                        max_reminder_count=campaign.max_reminders,
-                        reminder_interval=campaign.reminder_interval_value
-                    )
-                    db.add(new_job)
-                    db.flush() # populate ID
-                    
-                    # 2. Create Reminder History
-                    history_item = ReminderHistory(
-                        campaign_id=campaign.id,
-                        recipient_id=rec.id,
-                        queue_id=new_job.id,
-                        recipient_name=rec.recipient_name,
-                        phone_number=rec.phone_number,
-                        reminder_number=new_number,
-                        execution_time=now,
-                        status="Pending"
-                    )
-                    db.add(history_item)
-                    
-                    # 3. Update CampaignRecipient Status to Dispatching
-                    rec.status = "Dispatching"
-                    rec.last_reminder_number = new_number
-                    rec.last_reminder_time = now
-                    rec.next_reminder_time = now + timedelta(hours=campaign.reminder_interval_value)
-                    
-                    # Log event
-                    log = Logs(
-                        recipient_name=rec.recipient_name,
-                        phone_number=rec.phone_number,
-                        status="info",
-                        event_type="Auto Scheduler",
-                        details=f"Reminder Generated: GP {rec.recipient_name} - Reminder #{new_number} queued.",
-                        campaign_id=campaign.id
-                    )
-                    db.add(log)
-                    db.commit()
-                except Exception as ex:
-                    db.rollback()
-                    print(f"Transaction failed generating reminder for {rec.recipient_name}: {ex}")
+                norm_rec = ExcelProcessor.normalize_panchayat_name(rec.recipient_name)
+                matching_row = next(
+                    (item for item in candidates if item.get("normalized_name") == norm_rec),
+                    None,
+                )
+                source_row = matching_row["source_row"] if matching_row else ("Missing" if rec.completion_status == "missing" else "Row 1")
+
+                db.add(Queue(
+                    name=rec.recipient_name,
+                    phone=rec.phone_number,
+                    secretary_name=rec.secretary_name,
+                    completion_status=rec.completion_status,
+                    status="pending",
+                    source_row=str(source_row),
+                    sheet_name=sheet_config.sheet_name,
+                    voice_file_id=active_voice.id if active_voice else None,
+                    excel_file_id=active_excel.id,
+                    reminder_count=1,
+                    last_reminder_sent=now,
+                    campaign_id=campaign.id,
+                    campaign_status="active",
+                    payment_status="pending",
+                    max_reminder_count=campaign.max_reminders,
+                    reminder_interval=campaign.reminder_interval_value,
+                ))
+            db.commit()
 
         except Exception as e:
             print(f"Error checking and generating reminders: {e}")

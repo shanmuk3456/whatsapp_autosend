@@ -37,44 +37,29 @@ def get_tasks(
     user_agent = request.headers.get("User-Agent", "Android Worker Device")
     WorkerTracker.update(user_agent)
     
-    # Retrieve up to 20 pending queue items
-    pending_items = (
+    # Retrieve current active queue items so mobile app reloads always see the latest list
+    active_items = (
         db.query(Queue)
-        .filter(Queue.status == "pending")
-        .order_by(Queue.created_at.asc())
-        .limit(20)
+        .filter(Queue.status.in_(["pending", "processing"]))
+        .order_by(Queue.id.asc())
         .all()
     )
-    
-    tasks = []
-    for item in pending_items:
-        # Mark as processing
-        item.status = "processing"
-        
-        tasks.append(
-            WorkerTaskResponse(
-                id=item.id,
-                name=item.name,
-                phone=item.phone,
-                voiceFileDownloadUrl="",
-                sourceRow=item.source_row,
-                panchayatSecretaryName=item.secretary_name,
-                panchayatName=item.name,
-                mobileNumber=item.phone,
-                completionStatus=item.completion_status,
-            )
+
+    tasks = [
+        WorkerTaskResponse(
+            id=item.id,
+            name=item.name,
+            phone=item.phone,
+            voiceFileDownloadUrl="",
+            sourceRow=item.source_row,
+            panchayatSecretaryName=item.secretary_name,
+            panchayatName=item.name,
+            mobileNumber=item.phone,
+            completionStatus=item.completion_status,
         )
-        
-    if pending_items:
-        log_worker = Logs(
-            recipient_name="Android Worker",
-            phone_number="Internal",
-            status="info",
-            event_type="Android Worker",
-            details=f"Worker task requested: claimed {len(pending_items)} pending items"
-        )
-        db.add(log_worker)
-        
+        for item in active_items
+    ]
+
     db.commit()
     return WorkerTaskBatchResponse(tasks=tasks)
 

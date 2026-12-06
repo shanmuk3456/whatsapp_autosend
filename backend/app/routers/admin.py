@@ -682,16 +682,12 @@ def check_progress_excel(
         result = match_directory_with_progress(directory, progress_rows)
 
         if queue:
+            # Replace earlier records so no stale pending items remain
+            db.query(Queue).delete()
             queued_count = 0
             for item in result["attention_required"]:
                 phone = item["mobile_number"]
                 if not phone or not ExcelProcessor.validate_phone(phone):
-                    continue
-                exists = db.query(Queue).filter(
-                    Queue.name == item["panchayat_name"],
-                    Queue.status.in_(["pending", "processing"])
-                ).first()
-                if exists:
                     continue
                 db.add(Queue(
                     name=item["panchayat_name"],

@@ -277,3 +277,29 @@ def test_no_voice_required_and_progress_check_queues_for_mobile(tmp_path):
     tasks = r_tasks.json()["tasks"]
     assert len(tasks) >= 1
     assert all(t["voiceFileDownloadUrl"] == "" for t in tasks)
+
+    # Reloading GET /api/worker/tasks still returns the current records
+    r_reload = client.get("/api/worker/tasks", headers=HEADERS)
+    assert r_reload.status_code == 200
+    assert len(r_reload.json()["tasks"]) == len(tasks)
+
+    # Uploading an updated progress file replaces earlier records cleanly
+    updated_excel = _write_excel(
+        str(tmp_path / "mobile_queue_updated.xlsx"),
+        ["GP Name", "Submission Status"],
+        [
+            ["Komali", "Completed"],
+            ["Anaparthi", "Completed"],
+            ["Chinthalapalem", "Completed"],
+            ["Ramapuram", "Completed"],
+        ],
+    )
+    with open(updated_excel, "rb") as f:
+        r_check2 = client.post(
+            "/api/admin/progress/check?queue=true",
+            files={"file": ("mobile_queue_updated.xlsx", f, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            headers=HEADERS,
+        )
+    assert r_check2.status_code == 200
+    assert r_check2.json()["queued_count"] == 0
+    assert client.get("/api/worker/tasks", headers=HEADERS).json()["tasks"] == []
