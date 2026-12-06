@@ -265,7 +265,7 @@ async def execute_campaign_scheduler_cycle(campaign_id: int, db: Session):
 
         try:
             now = datetime.utcnow()
-            db.query(Queue).filter(Queue.campaign_id == campaign.id).delete()
+            db.query(Queue).delete()
             recipients = db.query(CampaignRecipient).filter(
                 CampaignRecipient.campaign_id == campaign.id,
                 CampaignRecipient.status.in_(["Pending", "Waiting", "Dispatching"]),

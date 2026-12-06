@@ -40,7 +40,7 @@ def get_tasks(
     # Retrieve current active queue items so mobile app reloads always see the latest list
     active_items = (
         db.query(Queue)
-        .filter(Queue.status.in_(["pending", "processing"]))
+        .filter(Queue.status == "pending")
         .order_by(Queue.id.asc())
         .all()
     )

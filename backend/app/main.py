@@ -80,6 +80,8 @@ async def lifespan(app: FastAPI):
             )
             db.add(default_sheet)
             
+        # Remove any stale 'processing' rows from earlier versions
+        db.query(Queue).filter(Queue.status == "processing").delete()
         db.commit()
     except Exception as e:
         print("Failed to seed initial configs:", e)
