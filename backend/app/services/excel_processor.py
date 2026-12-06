@@ -102,7 +102,7 @@ class ExcelProcessor:
         - total_contacts: Total valid parsed rows
         - duplicate_count: Count of duplicate Panchayat names encountered and skipped
         """
-        df = pd.read_excel(filepath, dtype=str).fillna("")
+        df = pd.read_excel(filepath, dtype=str, engine="calamine").fillna("")
         raw_columns = [str(col).strip() for col in df.columns]
 
         try:

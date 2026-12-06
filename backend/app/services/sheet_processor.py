@@ -255,7 +255,7 @@ class SheetProcessor:
         """
         Parses an uploaded Excel progress spreadsheet without renaming duplicate headers.
         """
-        df = pd.read_excel(filepath, header=None, dtype=str).fillna("")
+        df = pd.read_excel(filepath, header=None, dtype=str, engine="calamine").fillna("")
         if df.empty:
             raise ValueError("The uploaded Excel progress spreadsheet is empty.")
         raw_headers = df.iloc[0].tolist()
