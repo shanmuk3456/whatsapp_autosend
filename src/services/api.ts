@@ -57,6 +57,7 @@ async function request<T = any>(
       method,
       headers: reqHeaders,
       body: reqBody,
+      cache: 'no-store',
       signal: controller.signal,
     });
     clearTimeout(timer);
@@ -206,13 +207,13 @@ export const sheetService = {
   },
   getPreviewRows: async () => {
     try {
-      const r = await api.get('/api/admin/queue');
-      return r.data.slice(0, 15).map((q: any) => ({
-        name: q.name,
-        phone: q.phone,
-        template: `Cess reminder queued. Source: ${q.sheetName || 'Sheet'}`,
-        time: q.createdAt ? new Date(q.createdAt).toLocaleTimeString() : 'Ready',
-        status: q.status === 'sent' ? 'Sent' : q.status === 'failed' ? 'Failed' : 'Ready'
+      const r = await api.get('/api/admin/sheet/preview');
+      return (r.data || []).map((row: any) => ({
+        name: row.panchayat_name,
+        column: row.gp_col_name || 'Panchayat',
+        sourceRow: row.source_row || '-',
+        missingFields: (row.missing_fields || []).join(', ') || 'All complete',
+        status: row.is_complete ? 'Completed' : 'Incomplete',
       }));
     } catch {
       return [];

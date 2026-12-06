@@ -20,7 +20,7 @@ from app.schemas.logs import LogHistoryResponse, LogResponse
 from app.services.excel_processor import ExcelProcessor
 from app.services.sheet_processor import SheetProcessor, match_directory_with_progress
 from app.utils.worker_tracker import WorkerTracker
-from app.utils.campaign_utils import execute_campaign_scheduler_cycle
+from app.utils.campaign_utils import execute_campaign_scheduler_cycle, _resolve_existing_excel_path
 
 from fastapi.security import APIKeyHeader
 
@@ -323,7 +323,14 @@ async def manual_generate_queue(
             db.refresh(active)
         target_id = active.id
     await execute_campaign_scheduler_cycle(target_id, db)
-    return {"status": "success", "campaign_id": target_id}
+    added_count = db.query(Queue).filter(Queue.campaign_id == target_id, Queue.status == "pending").count()
+    completed_count = db.query(CampaignRecipient).filter(CampaignRecipient.campaign_id == target_id, CampaignRecipient.status == "Paid").count()
+    return {
+        "status": "success",
+        "campaign_id": target_id,
+        "addedToQueue": added_count,
+        "skippedRows": completed_count,
+    }
 
 @router.get("/queue", response_model=List[QueueItemResponse])
 def get_queue(db: Session = Depends(get_db)):
@@ -533,12 +540,16 @@ def stop_campaign(db: Session = Depends(get_db), api_key: str = Depends(verify_a
 
 @router.get("/excel/active")
 def get_active_excel(db: Session = Depends(get_db)):
-    active_excel = db.query(ExcelFiles).filter(ExcelFiles.is_active == True).first()
+    active_excel = db.query(ExcelFiles).filter(ExcelFiles.is_active == True).order_by(ExcelFiles.id.desc()).first()
     if not active_excel:
         return None
-    
+
+    resolved_path = _resolve_existing_excel_path(active_excel.filepath)
+    if not resolved_path or not os.path.exists(resolved_path):
+        return None
+
     try:
-        index, total, duplicates = ExcelProcessor.load_contacts_index(active_excel.filepath)
+        index, total, duplicates = ExcelProcessor.load_contacts_index(resolved_path)
         valid_count = sum(1 for p in index.values() if ExcelProcessor.validate_phone(p))
         invalid_count = total - valid_count
         return {
@@ -552,25 +563,20 @@ def get_active_excel(db: Session = Depends(get_db)):
             "duplicates": duplicates
         }
     except Exception:
-        return {
-            "id": active_excel.id,
-            "filename": active_excel.filename,
-            "uploaded_at": active_excel.uploaded_at.isoformat() + "Z",
-            "filesize": active_excel.filesize,
-            "total_contacts": active_excel.total_contacts,
-            "valid_contacts": active_excel.total_contacts,
-            "invalid_contacts": 0,
-            "duplicates": 0
-        }
+        return None
 
 @router.get("/excel/contacts")
 def get_excel_contacts(db: Session = Depends(get_db)):
-    active_excel = db.query(ExcelFiles).filter(ExcelFiles.is_active == True).first()
+    active_excel = db.query(ExcelFiles).filter(ExcelFiles.is_active == True).order_by(ExcelFiles.id.desc()).first()
     if not active_excel:
         return []
 
+    resolved_path = _resolve_existing_excel_path(active_excel.filepath)
+    if not resolved_path or not os.path.exists(resolved_path):
+        return []
+
     try:
-        directory, _, _ = ExcelProcessor.load_secretary_directory(active_excel.filepath)
+        directory, _, _ = ExcelProcessor.load_secretary_directory(resolved_path)
         contacts_list = []
         for entry in directory.values():
             phone_val = entry["mobile_number"]
@@ -638,6 +644,18 @@ async def get_sheet_config(db: Session = Depends(get_db)):
         }
 
 
+@router.get("/sheet/preview")
+async def get_sheet_preview(db: Session = Depends(get_db)):
+    sheet_config = db.query(GoogleSheetConfiguration).first()
+    if not sheet_config:
+        return []
+    try:
+        rows = await SheetProcessor.fetch_and_parse(sheet_config.spreadsheet_url, sheet_config.sheet_name)
+        return rows[:25]
+    except Exception:
+        return []
+
+
 @router.post("/progress/check")
 def check_progress_excel(
     file: UploadFile = File(...),
@@ -648,8 +666,9 @@ def check_progress_excel(
     if not file.filename.endswith((".xlsx", ".xls")):
         raise HTTPException(status_code=400, detail="Only Excel spreadsheets (.xlsx, .xls) are supported.")
 
-    active_excel = db.query(ExcelFiles).filter(ExcelFiles.is_active == True).first()
-    if not active_excel or not os.path.exists(active_excel.filepath):
+    active_excel = db.query(ExcelFiles).filter(ExcelFiles.is_active == True).order_by(ExcelFiles.id.desc()).first()
+    resolved_path = _resolve_existing_excel_path(active_excel.filepath) if active_excel else None
+    if not active_excel or not resolved_path or not os.path.exists(resolved_path):
         raise HTTPException(status_code=400, detail="No active Secretary Directory Excel file found. Please upload it first.")
 
     timestamp = int(datetime.datetime.utcnow().timestamp())
@@ -659,7 +678,7 @@ def check_progress_excel(
             shutil.copyfileobj(file.file, buffer)
 
         progress_rows = SheetProcessor.parse_excel(temp_path)
-        directory, _, _ = ExcelProcessor.load_secretary_directory(active_excel.filepath)
+        directory, _, _ = ExcelProcessor.load_secretary_directory(resolved_path)
         result = match_directory_with_progress(directory, progress_rows)
 
         if queue:

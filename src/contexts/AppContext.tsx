@@ -143,9 +143,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Refresh Dashboard Summary
   const refreshDashboard = useCallback(async () => {
     try {
-      const [loadedSheetConfig, summary] = await Promise.all([
+      const [loadedSheetConfig, summary, loadedPreview] = await Promise.all([
         sheetService.getConfig(),
         dashboardService.getDashboardSummary(),
+        sheetService.getPreviewRows(),
       ]);
       setHealth({
         backendStatus: summary.backendStatus as any || 'online',
@@ -156,6 +157,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         failedMessages: summary.failedMessages,
       });
       setSheetConfig(loadedSheetConfig);
+      setSheetPreview(loadedPreview);
     } catch (err) {
       console.error('Failed to refresh dashboard metadata:', err);
     }
@@ -215,9 +217,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const timer = setInterval(() => {
       refreshDashboard();
       refreshCampaigns();
+      refreshQueue();
     }, 30000);
     return () => clearInterval(timer);
-  }, [refreshDashboard, refreshCampaigns]);
+  }, [refreshDashboard, refreshCampaigns, refreshQueue]);
 
   const refreshHealth = useCallback(async () => {
     const res = await healthService.getHealth();
@@ -306,12 +309,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const generateQueue = useCallback(async (campaignId?: number) => {
     setIsRequestPending(true);
     try {
-      // In the refined campaign generation, we pass campaignId to coordinate tagging
       const res = await queueService.generateQueue(campaignId);
       await refreshQueue();
       await refreshDashboard();
       await refreshCampaigns();
-      triggerToast(`Queue generated successfully! Added ${res.addedToQueue} reminders (skipped ${res.skippedRows} duplicates)`, 'success');
+      const added = res.addedToQueue ?? 0;
+      const completed = res.skippedRows ?? 0;
+      triggerToast(`Queue updated: ${added} pending for mobile app (${completed} completed)`, 'success');
       return res;
     } finally {
       setIsRequestPending(false);

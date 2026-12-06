@@ -12,7 +12,7 @@ const sheetSchema = z.object({
 type SheetFormValues = z.infer<typeof sheetSchema>;
 
 export const GoogleSheet: React.FC = () => {
-  const { sheetConfig, sheetPreview, validateSheet, updateSettings, settings, isRequestPending, refreshQueue } = useApp();
+  const { sheetConfig, sheetPreview, validateSheet, updateSettings, settings, isRequestPending, refreshDashboard } = useApp();
   const [isValidating, setIsValidating] = useState(false);
   const [validationResult, setValidationResult] = useState<'success' | 'error' | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -170,7 +170,7 @@ export const GoogleSheet: React.FC = () => {
               <button
                 className="text-primary hover:bg-primary-container/10 p-sm rounded-full transition-colors flex items-center justify-center cursor-pointer"
                 title="Refresh Preview"
-                onClick={() => refreshQueue()}
+                onClick={() => refreshDashboard()}
               >
                 <span className="material-symbols-outlined">refresh</span>
               </button>
@@ -184,16 +184,16 @@ export const GoogleSheet: React.FC = () => {
                 <thead>
                   <tr className="bg-surface-container-low border-b border-outline-variant/30">
                     <th className="py-sm px-md font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">
-                      Name
+                      Panchayat / Location
                     </th>
                     <th className="py-sm px-md font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">
-                      Phone Number
+                      Detected Column
                     </th>
                     <th className="py-sm px-md font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">
-                      Message Template
+                      Row
                     </th>
                     <th className="py-sm px-md font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">
-                      Schedule Time
+                      Missing / Incomplete Fields
                     </th>
                     <th className="py-sm px-md font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">
                       Status
@@ -201,18 +201,18 @@ export const GoogleSheet: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="font-body-md text-body-md text-on-surface divide-y divide-outline-variant/30">
-                  {sheetConfig.status === 'connected' ? (
+                  {sheetConfig.status === 'connected' && sheetPreview.length > 0 ? (
                     sheetPreview.map((row, idx) => (
                       <tr key={idx} className="hover:bg-surface-container-lowest/50 transition-colors">
-                        <td className="py-md px-md">{row.name}</td>
-                        <td className="py-md px-md text-secondary font-mono">{row.phone}</td>
+                        <td className="py-md px-md font-medium">{row.name}</td>
+                        <td className="py-md px-md text-secondary">{row.column}</td>
+                        <td className="py-md px-md font-mono text-sm">{row.sourceRow}</td>
                         <td
-                          className="py-md px-md truncate max-w-[150px]"
-                          title={row.template}
+                          className="py-md px-md truncate max-w-[220px]"
+                          title={row.missingFields}
                         >
-                          {row.template}
+                          {row.missingFields}
                         </td>
-                        <td className="py-md px-md">{row.time}</td>
                         <td className="py-md px-md">
                           <StatusBadge status={row.status} />
                         </td>

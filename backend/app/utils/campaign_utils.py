@@ -1,6 +1,7 @@
 import asyncio
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
+from app.config import settings
 from app.models.campaign import Campaign
 from app.models.campaign_recipient import CampaignRecipient
 from app.models.reminder_history import ReminderHistory
@@ -18,15 +19,36 @@ from fastapi import HTTPException
 # Global Lock to ensure scheduler cycle runs sequentially
 scheduler_lock = asyncio.Lock()
 
+def _resolve_existing_excel_path(filepath: str) -> str:
+    if filepath and os.path.exists(filepath):
+        return filepath
+    if filepath:
+        candidate = os.path.join(settings.UPLOAD_EXCEL_DIR, os.path.basename(filepath.replace("\\", "/")))
+        if os.path.exists(candidate):
+            return candidate
+    return filepath
+
+
 def resolve_active_files(db: Session, excel_id=None, voice_id=None):
-    excel = db.query(ExcelFiles).filter(ExcelFiles.id == excel_id).first() if excel_id else db.query(ExcelFiles).filter(ExcelFiles.is_active == True).first()
+    excel = db.query(ExcelFiles).filter(ExcelFiles.id == excel_id).first() if excel_id else None
+    if not excel or not os.path.exists(_resolve_existing_excel_path(excel.filepath)):
+        excel = db.query(ExcelFiles).filter(ExcelFiles.is_active == True).order_by(ExcelFiles.id.desc()).first()
+    if excel:
+        resolved = _resolve_existing_excel_path(excel.filepath)
+        if resolved != excel.filepath:
+            excel.filepath = resolved
+            db.commit()
     voice = db.query(VoiceFiles).filter(VoiceFiles.id == voice_id).first() if voice_id else db.query(VoiceFiles).filter(VoiceFiles.is_active == True).first()
     return excel, voice
 
+
 def assert_active_files(excel, voice=None):
-    if not excel or not os.path.exists(excel.filepath):
-        path = os.path.abspath(excel.filepath) if excel else "None"
-        raise HTTPException(status_code=400, detail=f"Active Excel file is missing at path: {path}. Please upload the file again.")
+    resolved = _resolve_existing_excel_path(excel.filepath) if excel else None
+    if not excel or not resolved or not os.path.exists(resolved):
+        raise HTTPException(
+            status_code=400,
+            detail="No active Secretary Directory Excel file found on server. Please upload the Excel file again.",
+        )
 
 def update_campaign_stats(db: Session, campaign_id: int):
     campaign = db.query(Campaign).filter(Campaign.id == campaign_id).first()
@@ -122,8 +144,8 @@ async def execute_campaign_scheduler_cycle(campaign_id: int, db: Session):
             db.commit()
             return
 
-        if not os.path.exists(active_excel.filepath):
-            abs_path = os.path.abspath(active_excel.filepath)
+        resolved_excel_path = _resolve_existing_excel_path(active_excel.filepath)
+        if not os.path.exists(resolved_excel_path):
             campaign.status = "Failed"
             campaign.campaign_health = "Missing Excel File"
             log = Logs(
@@ -131,12 +153,12 @@ async def execute_campaign_scheduler_cycle(campaign_id: int, db: Session):
                 phone_number="Internal",
                 status="failed",
                 event_type="Auto Scheduler",
-                details=f"Campaign failed: Active Excel file is missing at path: {abs_path}. Please upload the file again.",
+                details="Campaign failed: Active Excel file is missing on server. Please upload the file again.",
                 campaign_id=campaign.id
             )
             db.add(log)
             db.commit()
-            raise HTTPException(status_code=400, detail=f"Active Excel file is missing at path: {abs_path}. Please upload the file again.")
+            raise HTTPException(status_code=400, detail="Active Excel file is missing on server. Please upload the file again.")
 
         # 1. Fetch latest Google Sheet (Payment check)
         try:
@@ -155,7 +177,7 @@ async def execute_campaign_scheduler_cycle(campaign_id: int, db: Session):
 
         # Load contacts directory
         try:
-            directory, _, _ = ExcelProcessor.load_secretary_directory(active_excel.filepath)
+            directory, _, _ = ExcelProcessor.load_secretary_directory(resolved_excel_path)
         except Exception as e:
             print(f"Scheduler contacts index load failure: {e}")
             campaign.status = original_status
