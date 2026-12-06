@@ -338,25 +338,16 @@ def get_queue(db: Session = Depends(get_db)):
     
     response = []
     for item in queue_items:
-        # Load audio filename if present
-        v_file = db.query(VoiceFiles).filter(VoiceFiles.id == item.voice_file_id).first()
-        v_name = v_file.filename if v_file else None
-        
         response.append(
             QueueItemResponse(
                 id=item.id,
-                name=item.name,
-                phone=item.phone,
-                status=item.status,
-                voiceFile=v_name,
-                sourceRow=item.source_row,
-                sheetName=item.sheet_name,
                 panchayatSecretaryName=item.secretary_name,
                 panchayatName=item.name,
                 mobileNumber=item.phone,
                 completionStatus=item.completion_status,
-                createdAt=item.created_at,
-                updatedAt=item.updated_at
+                status=item.status,
+                sourceRow=item.source_row,
+                sheetName=item.sheet_name,
             )
         )
     return response

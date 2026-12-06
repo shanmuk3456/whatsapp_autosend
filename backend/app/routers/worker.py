@@ -48,14 +48,11 @@ def get_tasks(
     tasks = [
         WorkerTaskResponse(
             id=item.id,
-            name=item.name,
-            phone=item.phone,
-            voiceFileDownloadUrl="",
-            sourceRow=item.source_row,
             panchayatSecretaryName=item.secretary_name,
             panchayatName=item.name,
             mobileNumber=item.phone,
             completionStatus=item.completion_status,
+            sourceRow=item.source_row,
         )
         for item in active_items
     ]

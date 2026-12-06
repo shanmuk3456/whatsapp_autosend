@@ -241,7 +241,7 @@ async def test_api_end_to_end_with_reporter_tasks(mock_get, tmp_path):
     tasks = r_tasks.json()["tasks"]
     assert len(tasks) == 2
 
-    by_gp = {t["name"]: t for t in tasks}
+    by_gp = {t["panchayatName"]: t for t in tasks}
     assert set(by_gp.keys()) == {"Chinthalapalem", "Ramapuram"}
     assert by_gp["Chinthalapalem"]["panchayatSecretaryName"] == "Sita Devi"
     assert by_gp["Chinthalapalem"]["mobileNumber"] == "+919492857123"
@@ -276,7 +276,7 @@ def test_no_voice_required_and_progress_check_queues_for_mobile(tmp_path):
     assert r_tasks.status_code == 200
     tasks = r_tasks.json()["tasks"]
     assert len(tasks) >= 1
-    assert all(t["voiceFileDownloadUrl"] == "" for t in tasks)
+    assert all("voiceFileDownloadUrl" not in t for t in tasks)
 
     # Reloading GET /api/worker/tasks still returns the current records
     r_reload = client.get("/api/worker/tasks", headers=HEADERS)
