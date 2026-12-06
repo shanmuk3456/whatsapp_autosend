@@ -10,6 +10,10 @@ class QueueItemResponse(BaseModel):
     voiceFile: Optional[str] = None
     sourceRow: str
     sheetName: str
+    panchayatSecretaryName: Optional[str] = None
+    panchayatName: Optional[str] = None
+    mobileNumber: Optional[str] = None
+    completionStatus: Optional[str] = None
     createdAt: datetime
     updatedAt: datetime
 

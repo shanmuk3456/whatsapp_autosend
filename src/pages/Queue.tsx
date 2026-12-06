@@ -226,7 +226,8 @@ export const Queue: React.FC = () => {
                     type="checkbox"
                   />
                 </th>
-                <th className="p-4 font-medium sticky top-0 bg-surface-bright z-10">Recipient Name</th>
+                <th className="p-4 font-medium sticky top-0 bg-surface-bright z-10">Secretary Name</th>
+                <th className="p-4 font-medium sticky top-0 bg-surface-bright z-10">GP / Panchayat Name</th>
                 <th className="p-4 font-medium sticky top-0 bg-surface-bright z-10">Phone Number</th>
                 <th className="p-4 font-medium sticky top-0 bg-surface-bright z-10">Source Row</th>
                 <th className="p-4 font-medium sticky top-0 bg-surface-bright z-10">Sheet Name</th>
@@ -237,7 +238,7 @@ export const Queue: React.FC = () => {
             <tbody className="font-body-md text-body-md text-on-surface divide-y divide-outline-variant/20">
               {filteredQueue.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-xl text-center text-on-surface-variant">
+                  <td colSpan={8} className="py-xl text-center text-on-surface-variant">
                     No items in queue matching filters. Use 'Generate Queue' or sync a Google Sheet.
                   </td>
                 </tr>
@@ -248,7 +249,7 @@ export const Queue: React.FC = () => {
                     <React.Fragment key={groupKey}>
                       {/* Campaign Group Divider Header Row */}
                       <tr className="bg-surface-container-low border-y border-outline-variant/30">
-                        <td colSpan={7} className="px-4 py-2 text-xs font-bold text-primary uppercase tracking-wider">
+                        <td colSpan={8} className="px-4 py-2 text-xs font-bold text-primary uppercase tracking-wider">
                           Campaign: {group.name} ({group.items.length} items)
                         </td>
                       </tr>
@@ -267,7 +268,8 @@ export const Queue: React.FC = () => {
                               type="checkbox"
                             />
                           </td>
-                          <td className="p-4 font-medium">{item.name}</td>
+                          <td className="p-4 font-medium">{item.panchayatSecretaryName || '-'}</td>
+                          <td className="p-4 font-medium">{item.panchayatName || item.name}</td>
                           <td className="p-4 font-mono text-sm text-on-surface-variant">{item.phone}</td>
                           <td className="p-4 font-semibold text-on-surface-variant">{item.sourceRow}</td>
                           <td className="p-4 text-on-surface-variant">{item.sheetName || 'Sheet1'}</td>

@@ -351,6 +351,10 @@ def get_queue(db: Session = Depends(get_db)):
                 voiceFile=v_name,
                 sourceRow=item.source_row,
                 sheetName=item.sheet_name,
+                panchayatSecretaryName=item.secretary_name,
+                panchayatName=item.name,
+                mobileNumber=item.phone,
+                completionStatus=item.completion_status,
                 createdAt=item.created_at,
                 updatedAt=item.updated_at
             )

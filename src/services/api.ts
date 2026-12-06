@@ -226,8 +226,11 @@ export const queueService = {
     const r = await api.get('/api/admin/queue');
     return r.data.map((item: any) => ({
       id: String(item.id),
-      name: item.name,
-      phone: item.phone,
+      name: item.panchayatName || item.name,
+      phone: item.mobileNumber || item.phone,
+      panchayatSecretaryName: item.panchayatSecretaryName || '',
+      panchayatName: item.panchayatName || item.name,
+      completionStatus: item.completionStatus || '',
       status: item.status,
       voiceFile: item.voiceFile || 'N/A',
       sourceRow: item.sourceRow,

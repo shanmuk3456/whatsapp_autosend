@@ -2,6 +2,9 @@ export interface QueueItem {
   id: string;
   name: string;
   phone: string;
+  panchayatSecretaryName?: string;
+  panchayatName?: string;
+  completionStatus?: string;
   status: 'pending' | 'processing' | 'sent' | 'failed' | 'skipped';
   voiceFile: string;
   sourceRow: string; // e.g. "Row 28"

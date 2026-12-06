@@ -13,9 +13,13 @@ PANCHAYAT_HEADER_ALIASES = [
 
 SECRETARY_HEADER_ALIASES = [
     "panchayat secretary name",
+    "name of panchayat secretary",
+    "name of the panchayat secretary",
     "secretary name",
     "name of the secretary",
     "name of secretary",
+    "panchayat sec name",
+    "sec name",
     "secretary",
     "ps name",
 ]
