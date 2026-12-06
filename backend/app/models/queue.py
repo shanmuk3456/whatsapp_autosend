@@ -9,6 +9,8 @@ class Queue(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, nullable=False)
     phone = Column(String, nullable=False)
+    secretary_name = Column(String, nullable=True)
+    completion_status = Column(String, nullable=True) # missing, incomplete, completed
     status = Column(String, default="pending", nullable=False) # pending, processing, sent, failed, skipped
     source_row = Column(String, nullable=False)
     sheet_name = Column(String, nullable=False)

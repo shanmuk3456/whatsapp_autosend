@@ -22,6 +22,10 @@ class WorkerTaskResponse(BaseModel):
     phone: str
     voiceFileDownloadUrl: str
     sourceRow: str
+    panchayatSecretaryName: Optional[str] = None
+    panchayatName: Optional[str] = None
+    mobileNumber: Optional[str] = None
+    completionStatus: Optional[str] = None
 
 class WorkerTaskBatchResponse(BaseModel):
     tasks: List[WorkerTaskResponse]

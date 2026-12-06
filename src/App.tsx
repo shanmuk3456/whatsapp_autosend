@@ -1,6 +1,5 @@
 import React from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AppProvider } from './contexts/AppContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { DashboardLayout } from './layouts/DashboardLayout';
@@ -16,20 +15,10 @@ import { Logs } from './pages/Logs';
 import { Settings } from './pages/Settings';
 import { NotFound } from './pages/NotFound';
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      refetchOnWindowFocus: false,
-      retry: 1,
-    },
-  },
-});
-
 export const App: React.FC = () => {
   return (
     <ErrorBoundary>
-      <QueryClientProvider client={queryClient}>
-        <AppProvider>
+      <AppProvider>
           <Router>
             <DashboardLayout>
               <Routes>
@@ -46,7 +35,6 @@ export const App: React.FC = () => {
             </DashboardLayout>
           </Router>
         </AppProvider>
-      </QueryClientProvider>
     </ErrorBoundary>
   );
 };

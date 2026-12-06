@@ -1,7 +1,6 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { useApp } from '../contexts/AppContext';
-import { Button, StatusBadge } from '../components/UI';
-import axios from 'axios';
+import { StatusBadge } from '../components/UI';
 
 export const VoiceBroadcast: React.FC = () => {
   const { voiceBroadcast, uploadAudio, isRequestPending } = useApp();
@@ -28,13 +27,12 @@ export const VoiceBroadcast: React.FC = () => {
   useEffect(() => {
     const loadAudioUrl = async () => {
       try {
-        const response = await axios.get('https://whatsapp-autosend-backend.onrender.com/api/worker/voice/active', {
-          headers: {
-            'X-API-KEY': 'SECRET_TOKEN_123',
-          },
-          responseType: 'blob',
+        const response = await fetch('https://whatsapp-autosend-backend.onrender.com/api/worker/voice/active', {
+          headers: { 'X-API-KEY': 'SECRET_TOKEN_123' },
         });
-        const blobUrl = URL.createObjectURL(response.data);
+        if (!response.ok) return;
+        const blob = await response.blob();
+        const blobUrl = URL.createObjectURL(blob);
         if (audioRef.current) {
           audioRef.current.src = blobUrl;
         }
@@ -285,15 +283,6 @@ export const VoiceBroadcast: React.FC = () => {
               </label>
             )}
           </div>
-          <Button
-            variant="outline"
-            className="mt-md"
-            icon="mic_external_on"
-            disabled={isRequestPending}
-            onClick={() => alert('Browser microphone recording simulation.')}
-          >
-            Record directly in browser
-          </Button>
         </div>
       </div>
     </div>

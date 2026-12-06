@@ -8,13 +8,26 @@ from app.models.queue import Queue
 from app.models.logs import Logs
 from app.models.settings import GoogleSheetConfiguration, SystemSettings
 from app.models.files import ExcelFiles, VoiceFiles
-from app.services.sheet_processor import SheetProcessor
 from app.services.excel_processor import ExcelProcessor
-from app.services.queue_generator import parse_balance
+from app.services.sheet_processor import SheetProcessor, match_directory_with_progress
 from app.utils.worker_tracker import WorkerTracker
+
+import os
+from fastapi import HTTPException
 
 # Global Lock to ensure scheduler cycle runs sequentially
 scheduler_lock = asyncio.Lock()
+
+def resolve_active_files(db: Session, excel_id=None, voice_id=None):
+    excel = db.query(ExcelFiles).filter(ExcelFiles.id == excel_id).first() if excel_id else db.query(ExcelFiles).filter(ExcelFiles.is_active == True).first()
+    voice = db.query(VoiceFiles).filter(VoiceFiles.id == voice_id).first() if voice_id else db.query(VoiceFiles).filter(VoiceFiles.is_active == True).first()
+    return excel, voice
+
+def assert_active_files(excel, voice):
+    for f, kind in ((excel, "Excel"), (voice, "Voice")):
+        if not f or not os.path.exists(f.filepath):
+            path = os.path.abspath(f.filepath) if f else "None"
+            raise HTTPException(status_code=400, detail=f"Active {kind} file is missing at path: {path}. Please upload the file again.")
 
 def update_campaign_stats(db: Session, campaign_id: int):
     campaign = db.query(Campaign).filter(Campaign.id == campaign_id).first()
@@ -101,17 +114,8 @@ async def execute_campaign_scheduler_cycle(campaign_id: int, db: Session):
         db.commit()
         
         # Load configurations
-        sheet_config = db.query(GoogleSheetConfiguration).filter(GoogleSheetConfiguration.id == campaign.google_sheet_config_id).first()
-        if not sheet_config:
-            sheet_config = db.query(GoogleSheetConfiguration).first()
-            
-        active_excel = db.query(ExcelFiles).filter(ExcelFiles.id == campaign.excel_file_id).first()
-        if not active_excel:
-            active_excel = db.query(ExcelFiles).filter(ExcelFiles.is_active == True).first()
-            
-        active_voice = db.query(VoiceFiles).filter(VoiceFiles.id == campaign.voice_file_id).first()
-        if not active_voice:
-            active_voice = db.query(VoiceFiles).filter(VoiceFiles.is_active == True).first()
+        sheet_config = db.query(GoogleSheetConfiguration).filter(GoogleSheetConfiguration.id == campaign.google_sheet_config_id).first() or db.query(GoogleSheetConfiguration).first()
+        active_excel, active_voice = resolve_active_files(db, campaign.excel_file_id, campaign.voice_file_id)
             
         if not sheet_config or not active_excel or not active_voice:
             campaign.status = original_status
@@ -119,40 +123,22 @@ async def execute_campaign_scheduler_cycle(campaign_id: int, db: Session):
             db.commit()
             return
 
-        import os
-        # 1. Verify Excel file exists on disk
-        if active_excel and not os.path.exists(active_excel.filepath):
-            abs_path = os.path.abspath(active_excel.filepath)
-            campaign.status = "Failed"
-            campaign.campaign_health = "Missing Excel File"
-            log = Logs(
-                recipient_name="System",
-                phone_number="Internal",
-                status="failed",
-                event_type="Auto Scheduler",
-                details=f"Campaign failed: Active Excel file is missing at path: {abs_path}. Please upload the file again.",
-                campaign_id=campaign.id
-            )
-            db.add(log)
-            db.commit()
-            raise FileNotFoundError(f"Active Excel file is missing at path: {abs_path}. Please upload the file again.")
-            
-        # 2. Verify Voice file exists on disk
-        if active_voice and not os.path.exists(active_voice.filepath):
-            abs_path = os.path.abspath(active_voice.filepath)
-            campaign.status = "Failed"
-            campaign.campaign_health = "Missing Voice File"
-            log = Logs(
-                recipient_name="System",
-                phone_number="Internal",
-                status="failed",
-                event_type="Auto Scheduler",
-                details=f"Campaign failed: Active Voice file is missing at path: {abs_path}. Please upload the file again.",
-                campaign_id=campaign.id
-            )
-            db.add(log)
-            db.commit()
-            raise FileNotFoundError(f"Active Voice file is missing at path: {abs_path}. Please upload the file again.")
+        for f, kind in ((active_excel, "Excel"), (active_voice, "Voice")):
+            if not f or not os.path.exists(f.filepath):
+                abs_path = os.path.abspath(f.filepath) if f else "None"
+                campaign.status = "Failed"
+                campaign.campaign_health = f"Missing {kind} File"
+                log = Logs(
+                    recipient_name="System",
+                    phone_number="Internal",
+                    status="failed",
+                    event_type="Auto Scheduler",
+                    details=f"Campaign failed: Active {kind} file is missing at path: {abs_path}. Please upload the file again.",
+                    campaign_id=campaign.id
+                )
+                db.add(log)
+                db.commit()
+                raise HTTPException(status_code=400, detail=f"Active {kind} file is missing at path: {abs_path}. Please upload the file again.")
 
         # 1. Fetch latest Google Sheet (Payment check)
         try:
@@ -171,78 +157,79 @@ async def execute_campaign_scheduler_cycle(campaign_id: int, db: Session):
 
         # Load contacts directory
         try:
-            excel_index, _, _ = ExcelProcessor.load_contacts_index(active_excel.filepath)
+            directory, _, _ = ExcelProcessor.load_secretary_directory(active_excel.filepath)
         except Exception as e:
             print(f"Scheduler contacts index load failure: {e}")
             campaign.status = original_status
             db.commit()
             return
 
-        # 2. Process Candidates & Payment Detection Check
+        # 2. Process Candidates & Completion Detection Check
         # Wrap everything in a single transactional block
         try:
-            all_gp_names = []
-            
-            for item in candidates:
+            match_result = match_directory_with_progress(directory, candidates)
+
+            def _upsert_recipient(item: dict, default_status: str) -> CampaignRecipient:
                 gp_name = item["panchayat_name"]
-                balance_str = item["balance_amount"]
-                source_row = item["source_row"]
-                all_gp_names.append(gp_name)
-                
-                balance = parse_balance(balance_str)
-                
-                # Fetch or create CampaignRecipient row
-                recipient = db.query(CampaignRecipient).filter(
+                rec = db.query(CampaignRecipient).filter(
                     CampaignRecipient.campaign_id == campaign.id,
-                    CampaignRecipient.recipient_name == gp_name
+                    CampaignRecipient.recipient_name == gp_name,
                 ).first()
-                
-                if not recipient:
-                    normalized_gp = ExcelProcessor.normalize_panchayat_name(gp_name)
-                    phone = excel_index.get(normalized_gp) or "Unknown"
-                    recipient = CampaignRecipient(
+                if not rec:
+                    rec = CampaignRecipient(
                         campaign_id=campaign.id,
                         recipient_name=gp_name,
-                        phone_number=phone,
-                        status="Pending",
-                        last_reminder_number=0
+                        secretary_name=item["panchayat_secretary_name"],
+                        phone_number=item["mobile_number"] or "Unknown",
+                        completion_status=item["completion_status"],
+                        status=default_status,
+                        last_reminder_number=0,
                     )
-                    db.add(recipient)
-                    db.flush() # populate ID
-                
-                # Payment Detection Check
-                if balance is not None and balance == 0.0:
-                    if recipient.status not in ["Paid", "Cancelled"]:
-                        recipient.status = "Paid"
-                        recipient.updated_at = datetime.utcnow()
-                        
-                        # Cancel future/pending Queue entries for this Panchayat
-                        db.query(Queue).filter(
-                            Queue.campaign_id == campaign.id,
-                            Queue.name == gp_name,
-                            Queue.status == "pending"
-                        ).delete()
-                        
-                        # Update pending ReminderHistory entries to skipped
-                        db.query(ReminderHistory).filter(
-                            ReminderHistory.campaign_id == campaign.id,
-                            ReminderHistory.recipient_name == gp_name,
-                            ReminderHistory.status == "Pending"
-                        ).update({
-                            ReminderHistory.status: "skipped",
-                            ReminderHistory.completion_time: datetime.utcnow(),
-                            ReminderHistory.worker_result: "Payment detected"
-                        })
-                        
-                        log = Logs(
-                            recipient_name=gp_name,
-                            phone_number="Internal",
-                            status="info",
-                            event_type="Auto Scheduler",
-                            details=f"Payment Detected: GP {gp_name} paid cess. Cancelled pending dispatches.",
-                            campaign_id=campaign.id
-                        )
-                        db.add(log)
+                    db.add(rec)
+                    db.flush()
+                else:
+                    rec.secretary_name = item["panchayat_secretary_name"]
+                    rec.phone_number = item["mobile_number"] or rec.phone_number
+                    rec.completion_status = item["completion_status"]
+                    rec.updated_at = datetime.utcnow()
+                return rec
+
+            for item in match_result["attention_required"]:
+                _upsert_recipient(item, "Pending")
+
+            for item in match_result["completed"]:
+                gp_name = item["panchayat_name"]
+                recipient = _upsert_recipient(item, "Paid")
+                if recipient.status not in ["Paid", "Cancelled"]:
+                    recipient.status = "Paid"
+                    recipient.updated_at = datetime.utcnow()
+
+                    # Cancel future/pending Queue entries for this Panchayat
+                    db.query(Queue).filter(
+                        Queue.campaign_id == campaign.id,
+                        Queue.name == gp_name,
+                        Queue.status == "pending"
+                    ).delete()
+
+                    # Update pending ReminderHistory entries to skipped
+                    db.query(ReminderHistory).filter(
+                        ReminderHistory.campaign_id == campaign.id,
+                        ReminderHistory.recipient_name == gp_name,
+                        ReminderHistory.status == "Pending"
+                    ).update({
+                        ReminderHistory.status: "skipped",
+                        ReminderHistory.completion_time: datetime.utcnow(),
+                        ReminderHistory.worker_result: "Progress completed"
+                    })
+
+                    db.add(Logs(
+                        recipient_name=gp_name,
+                        phone_number="Internal",
+                        status="info",
+                        event_type="Auto Scheduler",
+                        details=f"Completion Detected: GP {gp_name} completed progress. Cancelled pending dispatches.",
+                        campaign_id=campaign.id
+                    ))
             db.commit()
         except Exception as e:
             db.rollback()
@@ -291,14 +278,20 @@ async def execute_campaign_scheduler_cycle(campaign_id: int, db: Session):
                     
                     # 1. Create Queue Entry
                     # Find sheet row number if possible
-                    matching_row = next((item for item in candidates if item["panchayat_name"] == rec.recipient_name), None)
-                    source_row = matching_row["source_row"] if matching_row else 1
-                    
+                    norm_rec = ExcelProcessor.normalize_panchayat_name(rec.recipient_name)
+                    matching_row = next(
+                        (item for item in candidates if item.get("normalized_name") == norm_rec),
+                        None,
+                    )
+                    source_row = matching_row["source_row"] if matching_row else ("Missing" if rec.completion_status == "missing" else "Row 1")
+
                     new_job = Queue(
                         name=rec.recipient_name,
                         phone=rec.phone_number,
+                        secretary_name=rec.secretary_name,
+                        completion_status=rec.completion_status,
                         status="pending",
-                        source_row=source_row,
+                        source_row=str(source_row),
                         sheet_name=sheet_config.sheet_name,
                         voice_file_id=active_voice.id,
                         excel_file_id=active_excel.id,

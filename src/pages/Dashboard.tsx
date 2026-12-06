@@ -262,11 +262,10 @@ export const Dashboard: React.FC = () => {
                 <div>
                   <h4 className="font-semibold text-error mb-0.5">Campaign Execution Failed</h4>
                   <p className="text-xs leading-relaxed text-on-surface-variant">
-                    {activeCampaign.campaign_health === 'Missing Excel File'
-                      ? 'Campaign failed: Active Excel file is missing. Please upload the file again.'
-                      : activeCampaign.campaign_health === 'Missing Voice File'
-                      ? 'Campaign failed: Active Voice file is missing. Please upload the file again.'
-                      : `Campaign failed: ${activeCampaign.campaign_health}`}
+                    {({
+                      'Missing Excel File': 'Campaign failed: Active Excel file is missing. Please upload the file again.',
+                      'Missing Voice File': 'Campaign failed: Active Voice file is missing. Please upload the file again.',
+                    } as Record<string, string>)[activeCampaign.campaign_health] || `Campaign failed: ${activeCampaign.campaign_health}`}
                   </p>
                 </div>
               </div>

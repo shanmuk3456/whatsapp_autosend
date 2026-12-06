@@ -11,7 +11,6 @@ from app.models.settings import SystemSettings, GoogleSheetConfiguration
 from app.models.files import ExcelFiles, VoiceFiles
 from app.models.queue import Queue
 from app.models.logs import Logs
-from app.models.history import QueueGenerationHistory
 from app.models.campaign import Campaign
 from app.models.campaign_recipient import CampaignRecipient
 from app.schemas.statistics import DashboardSummaryResponse
@@ -19,9 +18,9 @@ from app.schemas.settings import SystemSettingsResponse, GoogleSheetConfiguratio
 from app.schemas.queue import QueueItemResponse
 from app.schemas.logs import LogHistoryResponse, LogResponse
 from app.services.excel_processor import ExcelProcessor
-from app.services.sheet_processor import SheetProcessor
-from app.services.queue_generator import QueueGenerator
+from app.services.sheet_processor import SheetProcessor, match_directory_with_progress
 from app.utils.worker_tracker import WorkerTracker
+from app.utils.campaign_utils import execute_campaign_scheduler_cycle
 
 from fastapi.security import APIKeyHeader
 
@@ -54,9 +53,6 @@ def get_dashboard_summary(db: Session = Depends(get_db)):
     active_sheet = db.query(GoogleSheetConfiguration).first()
     sheet_name = active_sheet.sheet_name if active_sheet else "Not Configured"
     
-    last_run = db.query(QueueGenerationHistory).filter(QueueGenerationHistory.status == "success").order_by(QueueGenerationHistory.completed_at.desc()).first()
-    last_gen_str = last_run.completed_at.isoformat() + "Z" if last_run else None
-
     # Campaign status & statistics calculations
     active_campaign = db.query(Campaign).filter(
         Campaign.status.in_(["Running", "Paused", "Waiting", "Dispatching", "GeneratingQueue", "CheckingPayments"])
@@ -65,6 +61,8 @@ def get_dashboard_summary(db: Session = Depends(get_db)):
     # If no active campaign, get the latest campaign
     if not active_campaign:
         active_campaign = db.query(Campaign).order_by(Campaign.id.desc()).first()
+
+    last_gen_str = active_campaign.last_successful_scheduler_run.isoformat() + "Z" if active_campaign and active_campaign.last_successful_scheduler_run else None
         
     campaign_name = None
     campaign_status = "idle"
@@ -298,11 +296,16 @@ async def manual_generate_queue(
     db: Session = Depends(get_db),
     api_key: str = Depends(verify_api_key)
 ):
-    try:
-        result = await QueueGenerator.generate(db, trigger_type="manual", campaign_id=campaign_id)
-        return result
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    target_id = campaign_id
+    if not target_id:
+        active = db.query(Campaign).filter(
+            Campaign.status.in_(["Running", "Waiting", "Dispatching", "GeneratingQueue", "CheckingPayments"])
+        ).first()
+        if not active:
+            raise HTTPException(status_code=400, detail="No active running campaign found to generate queue for.")
+        target_id = active.id
+    await execute_campaign_scheduler_cycle(target_id, db)
+    return {"status": "success", "campaign_id": target_id}
 
 @router.get("/queue", response_model=List[QueueItemResponse])
 def get_queue(db: Session = Depends(get_db)):
@@ -544,72 +547,24 @@ def get_active_excel(db: Session = Depends(get_db)):
 
 @router.get("/excel/contacts")
 def get_excel_contacts(db: Session = Depends(get_db)):
-    import re
     active_excel = db.query(ExcelFiles).filter(ExcelFiles.is_active == True).first()
     if not active_excel:
         return []
-        
+
     try:
-        import pandas as pd
-        df = pd.read_excel(active_excel.filepath)
-        raw_columns = list(df.columns)
-        normalized_columns = [str(col).strip().lower() for col in df.columns]
-        
-        target_name_norm = settings.SECRETARY_NAME_COLUMN.strip().lower()
-        target_phone_norm = settings.SECRETARY_PHONE_COLUMN.strip().lower()
-        
-        name_col_idx = -1
-        phone_col_idx = -1
-        
-        for idx, col_norm in enumerate(normalized_columns):
-            if col_norm == target_name_norm:
-                name_col_idx = idx
-                break
-        if name_col_idx == -1:
-            for idx, col_norm in enumerate(normalized_columns):
-                if "grampanchayat" in col_norm or ("panchayat" in col_norm and "name" in col_norm) or "gpname" in col_norm:
-                    name_col_idx = idx
-                    break
-        if name_col_idx == -1:
-            for idx, col_norm in enumerate(normalized_columns):
-                if "panchayat" in col_norm or "name" in col_norm:
-                    name_col_idx = idx
-                    break
-                    
-        for idx, col_norm in enumerate(normalized_columns):
-            if col_norm == target_phone_norm:
-                phone_col_idx = idx
-                break
-        if phone_col_idx == -1:
-            for idx, col_norm in enumerate(normalized_columns):
-                if "phone" in col_norm or "mobile" in col_norm or "contact" in col_norm or "number" in col_norm:
-                    phone_col_idx = idx
-                    break
-                    
-        if name_col_idx == -1 or phone_col_idx == -1:
-            return []
-            
-        name_col = raw_columns[name_col_idx]
-        phone_col = raw_columns[phone_col_idx]
-        
+        directory, _, _ = ExcelProcessor.load_secretary_directory(active_excel.filepath)
         contacts_list = []
-        for _, row in df.iterrows():
-            name_val = str(row[name_col]).strip()
-            phone_val = str(row[phone_col]).strip()
-            
-            if not name_val or name_val.lower() == "nan" or not phone_val or phone_val.lower() == "nan":
-                continue
-                
-            if phone_val.endswith(".0"):
-                phone_val = phone_val[:-2]
-            phone_val = re.sub(r"[\s\-\(\)]", "", phone_val)
-            
+        for entry in directory.values():
+            phone_val = entry["mobile_number"]
             is_valid = ExcelProcessor.validate_phone(phone_val)
-            
+            variables = [f"GP: {entry['panchayat_name']}"]
+            if entry["secretary_name"]:
+                variables.append(f"Secretary: {entry['secretary_name']}")
             contacts_list.append({
-                "name": name_val,
+                "name": entry["panchayat_name"],
+                "secretary_name": entry["secretary_name"],
                 "phone": phone_val,
-                "variables": [f"GP: {name_val}"],
+                "variables": variables,
                 "status": "Valid" if is_valid else "Invalid"
             })
         return contacts_list
@@ -633,21 +588,14 @@ def get_active_voice(db: Session = Depends(get_db)):
 
 @router.get("/sheet/config")
 async def get_sheet_config(db: Session = Depends(get_db)):
-    from app.services.queue_generator import parse_balance
     sheet_config = db.query(GoogleSheetConfiguration).first()
     if not sheet_config:
         return None
     try:
         rows = await SheetProcessor.fetch_and_parse(sheet_config.spreadsheet_url, sheet_config.sheet_name)
         total_rows = len(rows)
-        pending_payments = 0
-        paid_records = 0
-        for item in rows:
-            bal = parse_balance(item["balance_amount"])
-            if bal is not None and bal == 0.0:
-                paid_records += 1
-            else:
-                pending_payments += 1
+        pending_payments = sum(1 for item in rows if not item.get("is_complete", False))
+        paid_records = total_rows - pending_payments
                 
         return {
             "id": sheet_config.id,
@@ -670,3 +618,35 @@ async def get_sheet_config(db: Session = Depends(get_db)):
             "pending_payments": 0,
             "paid_records": 0
         }
+
+
+@router.post("/progress/check")
+def check_progress_excel(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    api_key: str = Depends(verify_api_key)
+):
+    if not file.filename.endswith((".xlsx", ".xls")):
+        raise HTTPException(status_code=400, detail="Only Excel spreadsheets (.xlsx, .xls) are supported.")
+
+    active_excel = db.query(ExcelFiles).filter(ExcelFiles.is_active == True).first()
+    if not active_excel or not os.path.exists(active_excel.filepath):
+        raise HTTPException(status_code=400, detail="No active Secretary Directory Excel file found. Please upload it first.")
+
+    timestamp = int(datetime.datetime.utcnow().timestamp())
+    temp_path = os.path.join(settings.TEMP_DIR, f"progress_{timestamp}_{file.filename}")
+    try:
+        with open(temp_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+
+        progress_rows = SheetProcessor.parse_excel(temp_path)
+        directory, _, _ = ExcelProcessor.load_secretary_directory(active_excel.filepath)
+        result = match_directory_with_progress(directory, progress_rows)
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Failed to process progress spreadsheet: {str(e)}")
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)

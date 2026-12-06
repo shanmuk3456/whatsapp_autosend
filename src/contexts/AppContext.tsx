@@ -25,7 +25,6 @@ interface AppContextProps {
   voiceBroadcast: VoiceBroadcast;
   sheetConfig: GoogleSheetConfiguration;
   queue: QueueItem[];
-  logs: QueueItem[];
   contacts: any[];
   sheetPreview: any[];
   isLoading: boolean;
@@ -98,7 +97,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const [queue, setQueue] = useState<QueueItem[]>([]);
-  const [logs] = useState<QueueItem[]>([]);
   const [contacts, setContacts] = useState<any[]>([]);
   const [sheetPreview, setSheetPreview] = useState<any[]>([]);
   const [activeExcel, setActiveExcel] = useState<any>(null);
@@ -467,7 +465,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         voiceBroadcast,
         sheetConfig,
         queue,
-        logs,
         contacts,
         sheetPreview,
         isLoading,

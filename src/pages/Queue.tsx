@@ -213,15 +213,6 @@ export const Queue: React.FC = () => {
               </select>
             </div>
           </div>
-          
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => alert('Filter options.')}
-              className="p-2 text-on-surface-variant hover:text-primary hover:bg-surface-container rounded-lg transition-colors cursor-pointer"
-            >
-              <span className="material-symbols-outlined">filter_list</span>
-            </button>
-          </div>
         </div>
 
         {/* Table Container */}
@@ -242,13 +233,12 @@ export const Queue: React.FC = () => {
                 <th className="p-4 font-medium sticky top-0 bg-surface-bright z-10">Sheet Name</th>
                 <th className="p-4 font-medium sticky top-0 bg-surface-bright z-10">Status</th>
                 <th className="p-4 font-medium sticky top-0 bg-surface-bright z-10">Created Time</th>
-                <th className="p-4 font-medium sticky top-0 bg-surface-bright z-10 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="font-body-md text-body-md text-on-surface divide-y divide-outline-variant/20">
               {filteredQueue.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-xl text-center text-on-surface-variant">
+                  <td colSpan={8} className="py-xl text-center text-on-surface-variant">
                     No items in queue matching filters. Use 'Generate Queue' or sync a Google Sheet.
                   </td>
                 </tr>
@@ -259,7 +249,7 @@ export const Queue: React.FC = () => {
                     <React.Fragment key={groupKey}>
                       {/* Campaign Group Divider Header Row */}
                       <tr className="bg-surface-container-low border-y border-outline-variant/30">
-                        <td colSpan={10} className="px-4 py-2 text-xs font-bold text-primary uppercase tracking-wider">
+                        <td colSpan={8} className="px-4 py-2 text-xs font-bold text-primary uppercase tracking-wider">
                           Campaign: {group.name} ({group.items.length} items)
                         </td>
                       </tr>
@@ -290,34 +280,6 @@ export const Queue: React.FC = () => {
                             )}
                           </td>
                           <td className="p-4 text-on-surface-variant">{item.createdAt}</td>
-                          <td className="p-4 text-right">
-                            <div className="flex justify-end gap-1">
-                              {item.status === 'failed' ? (
-                                <button
-                                  onClick={() => alert(`Retrying queue item: ${item.name}`)}
-                                  className="opacity-0 group-hover:opacity-100 p-1 text-on-surface-variant hover:text-primary transition-all cursor-pointer"
-                                  title="Retry"
-                                >
-                                  <span className="material-symbols-outlined text-[20px]">replay</span>
-                                </button>
-                              ) : (
-                                <button
-                                  onClick={() => alert(`Editing queue item: ${item.name}`)}
-                                  className="opacity-0 group-hover:opacity-100 p-1 text-on-surface-variant hover:text-primary transition-all cursor-pointer"
-                                  title="Edit"
-                                >
-                                  <span className="material-symbols-outlined text-[20px]">edit</span>
-                                </button>
-                              )}
-                              <button
-                                onClick={() => alert(`Removing queue item: ${item.name}`)}
-                                className="opacity-0 group-hover:opacity-100 p-1 text-on-surface-variant hover:text-error transition-all cursor-pointer"
-                                title="Remove"
-                              >
-                                <span className="material-symbols-outlined text-[20px]">close</span>
-                              </button>
-                            </div>
-                          </td>
                         </tr>
                       ))}
                     </React.Fragment>

@@ -1,4 +1,3 @@
-import axios from 'axios';
 import type { QueueItem, GoogleSheetConfiguration, VoiceBroadcast, SystemSettings, BackendHealth, Campaign, CampaignSummary } from '../types';
 
 let toastHandler: ((message: string, type: 'success' | 'error' | 'info' | 'warning') => void) | null = null;
@@ -15,51 +14,110 @@ export const triggerToast = (message: string, type: 'success' | 'error' | 'info'
   }
 };
 
-const api = axios.create({
-  baseURL: 'https://whatsapp-autosend-backend.onrender.com',
-  timeout: 15000,
-});
+const BASE_URL = 'https://whatsapp-autosend-backend.onrender.com';
 
-api.interceptors.request.use((config) => {
-  config.headers['X-API-KEY'] = 'SECRET_TOKEN_123';
-  return config;
-});
+async function request<T = any>(
+  path: string,
+  options: {
+    method?: string;
+    params?: Record<string, any>;
+    body?: any;
+    headers?: Record<string, string>;
+    timeout?: number;
+  } = {}
+): Promise<{ data: T }> {
+  const { method = 'GET', params, body, headers = {}, timeout = 15000 } = options;
+  let url = path.startsWith('http') ? path : `${BASE_URL}${path}`;
 
-api.interceptors.response.use(
-  (response) => response,
-  (error) => {
-    let message = 'An unexpected error occurred.';
-    
-    if (error.code === 'ECONNABORTED') {
-      message = 'Request timed out. Please check server performance.';
-    } else if (!error.response) {
-      message = 'Network error. Please verify backend is running on https://whatsapp-autosend-backend.onrender.com.';
-    } else {
-      const status = error.response.status;
-      const data = error.response.data;
-      
-      if (status === 401) {
-        message = 'Unauthorized access: Invalid API key.';
-      } else if (status === 404) {
-        message = 'Requested resource not found on server.';
-      } else if (status === 422) {
-        const details = data.detail;
-        if (Array.isArray(details)) {
-          message = `Validation Error: ${details.map(d => `${d.loc.join('.')}: ${d.msg}`).join(', ')}`;
-        } else {
-          message = `Validation Error: ${data.detail || 'Invalid input fields submitted.'}`;
-        }
-      } else if (status >= 500) {
-        message = `Server Error (${status}): ${data.detail || 'Internal server issue occurred.'}`;
-      } else if (data && data.detail) {
-        message = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
-      }
-    }
-    
-    triggerToast(message, 'error');
-    return Promise.reject(error);
+  if (params) {
+    const search = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null) search.append(k, String(v));
+    });
+    const qs = search.toString();
+    if (qs) url += (url.includes('?') ? '&' : '?') + qs;
   }
-);
+
+  const reqHeaders: Record<string, string> = {
+    'X-API-KEY': 'SECRET_TOKEN_123',
+    ...headers,
+  };
+
+  let reqBody: any = body;
+  if (body && !(body instanceof FormData) && typeof body === 'object') {
+    reqHeaders['Content-Type'] = 'application/json';
+    reqBody = JSON.stringify(body);
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: reqHeaders,
+      body: reqBody,
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+
+    if (!res.ok) {
+      let errData: any;
+      try {
+        errData = await res.json();
+      } catch {
+        errData = {};
+      }
+      let message = `Server Error (${res.status})`;
+      if (res.status === 401) message = 'Unauthorized access: Invalid API key.';
+      else if (res.status === 404) message = 'Requested resource not found on server.';
+      else if (res.status === 422) {
+        const details = errData.detail;
+        message = Array.isArray(details)
+          ? `Validation Error: ${details.map((d: any) => `${d.loc.join('.')}: ${d.msg}`).join(', ')}`
+          : `Validation Error: ${errData.detail || 'Invalid input fields submitted.'}`;
+      } else if (errData && errData.detail) {
+        message = typeof errData.detail === 'string' ? errData.detail : JSON.stringify(errData.detail);
+      }
+      triggerToast(message, 'error');
+      const err = new Error(message) as any;
+      err.response = { status: res.status, data: errData };
+      throw err;
+    }
+
+    const contentType = res.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const json = await res.json();
+      return { data: json };
+    }
+    const text = await res.text();
+    return { data: text as any };
+  } catch (err: any) {
+    clearTimeout(timer);
+    if (err.name === 'AbortError') {
+      const msg = 'Request timed out. Please check server performance.';
+      triggerToast(msg, 'error');
+      throw new Error(msg);
+    }
+    if (!err.response) {
+      const msg = `Network error. Please verify backend is running on ${BASE_URL}.`;
+      triggerToast(msg, 'error');
+      throw new Error(msg);
+    }
+    throw err;
+  }
+}
+
+const api = {
+  get: <T = any>(path: string, config?: { params?: any; headers?: any; timeout?: number }) =>
+    request<T>(path, { method: 'GET', ...config }),
+  post: <T = any>(path: string, body?: any, config?: { params?: any; headers?: any; timeout?: number }) =>
+    request<T>(path, { method: 'POST', body, ...config }),
+  put: <T = any>(path: string, body?: any, config?: { params?: any; headers?: any; timeout?: number }) =>
+    request<T>(path, { method: 'PUT', body, ...config }),
+  delete: <T = any>(path: string, config?: { params?: any; headers?: any; timeout?: number }) =>
+    request<T>(path, { method: 'DELETE', ...config }),
+};
 
 export const healthService = {
   getHealth: async (): Promise<BackendHealth> => {
@@ -311,8 +369,8 @@ export const settingsService = {
   },
   testConnection: async (url: string): Promise<boolean> => {
     try {
-      const r = await axios.get(`${url}/api/health`, { timeout: 3000 });
-      return r.status === 200 && r.data.backendStatus === 'online';
+      const r = await api.get(`${url}/api/health`, { timeout: 3000 });
+      return r.data && r.data.backendStatus === 'online';
     } catch {
       return false;
     }

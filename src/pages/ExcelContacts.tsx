@@ -146,22 +146,6 @@ export const ExcelContacts: React.FC = () => {
                 type="text"
               />
             </div>
-            <div className="flex items-center gap-2 w-full md:w-auto shrink-0">
-              <Button
-                variant="outline"
-                icon="filter_list"
-                onClick={() => alert('Simulated filtering options.')}
-              >
-                Filter
-              </Button>
-              <Button
-                variant="outline"
-                icon="download"
-                onClick={() => alert('Simulated exporting contacts database.')}
-              >
-                Export
-              </Button>
-            </div>
           </div>
 
           {/* Data Table */}
@@ -180,9 +164,6 @@ export const ExcelContacts: React.FC = () => {
                   </th>
                   <th className="py-3 px-6 text-xs font-semibold uppercase tracking-wider text-on-surface-variant">
                     Status
-                  </th>
-                  <th className="py-3 px-6 text-xs font-semibold uppercase tracking-wider text-on-surface-variant text-right">
-                    Actions
                   </th>
                 </tr>
               </thead>
@@ -215,19 +196,11 @@ export const ExcelContacts: React.FC = () => {
                     <td className="py-3 px-6">
                       <StatusBadge status={contact.status} />
                     </td>
-                    <td className="py-3 px-6 text-right">
-                      <button
-                        onClick={() => alert(`Editing contact: ${contact.name}`)}
-                        className="text-on-surface-variant hover:text-primary opacity-0 group-hover:opacity-100 transition-opacity p-1 cursor-pointer"
-                      >
-                        <span className="material-symbols-outlined text-[20px]">edit</span>
-                      </button>
-                    </td>
                   </tr>
                 ))}
                 {filteredContacts.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="py-xl text-center text-on-surface-variant">
+                    <td colSpan={4} className="py-xl text-center text-on-surface-variant">
                       No contacts matching search query.
                     </td>
                   </tr>

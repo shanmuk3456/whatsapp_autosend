@@ -14,6 +14,5 @@ from app.schemas.logs import (
     LogResponse,
     LogHistoryResponse
 )
-from app.schemas.history import QueueGenerationHistoryResponse
 from app.schemas.statistics import DashboardSummaryResponse
 from app.schemas.campaign import CampaignCreate, CampaignUpdate, CampaignResponse, CampaignSummaryResponse

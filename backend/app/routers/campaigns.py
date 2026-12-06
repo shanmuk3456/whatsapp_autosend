@@ -6,12 +6,11 @@ from app.database import get_db
 from app.models.campaign import Campaign
 from app.models.queue import Queue
 from app.models.logs import Logs
-from app.models.history import QueueGenerationHistory
 from app.models.settings import GoogleSheetConfiguration
 from app.models.files import ExcelFiles, VoiceFiles
 from app.models.campaign_recipient import CampaignRecipient
 from app.models.reminder_history import ReminderHistory
-from app.utils.campaign_utils import execute_campaign_scheduler_cycle, update_campaign_stats
+from app.utils.campaign_utils import execute_campaign_scheduler_cycle, update_campaign_stats, resolve_active_files, assert_active_files
 from app.schemas.campaign import CampaignCreate, CampaignUpdate, CampaignResponse, CampaignSummaryResponse
 from app.routers.admin import verify_api_key
 
@@ -108,10 +107,9 @@ def delete_campaign(
     if not campaign:
         raise HTTPException(status_code=404, detail="Campaign not found.")
         
-    # Disassociate queue items, logs, and histories
+    # Disassociate queue items and logs
     db.query(Queue).filter(Queue.campaign_id == id).update({Queue.campaign_id: None})
     db.query(Logs).filter(Logs.campaign_id == id).update({Logs.campaign_id: None})
-    db.query(QueueGenerationHistory).filter(QueueGenerationHistory.campaign_id == id).update({QueueGenerationHistory.campaign_id: None})
     
     db.delete(campaign)
     db.commit()
@@ -221,13 +219,7 @@ async def run_campaign_now(
     if not campaign:
         raise HTTPException(status_code=404, detail="Campaign not found.")
         
-    try:
-        await execute_campaign_scheduler_cycle(id, db)
-    except FileNotFoundError as fnf:
-        raise HTTPException(status_code=400, detail=str(fnf))
-    except Exception as ex:
-        raise HTTPException(status_code=400, detail=f"Failed execution cycle: {str(ex)}")
-    
+    await execute_campaign_scheduler_cycle(id, db)
     db.refresh(campaign)
     return campaign
 
@@ -241,33 +233,8 @@ def start_campaign(
     if not campaign:
         raise HTTPException(status_code=404, detail="Campaign not found.")
         
-    import os
-    # Get active or linked Excel & Voice files
-    excel_id = campaign.excel_file_id
-    if not excel_id:
-        active_excel = db.query(ExcelFiles).filter(ExcelFiles.is_active == True).first()
-    else:
-        active_excel = db.query(ExcelFiles).filter(ExcelFiles.id == excel_id).first()
-        
-    voice_id = campaign.voice_file_id
-    if not voice_id:
-        active_voice = db.query(VoiceFiles).filter(VoiceFiles.is_active == True).first()
-    else:
-        active_voice = db.query(VoiceFiles).filter(VoiceFiles.id == voice_id).first()
-        
-    if not active_excel or not os.path.exists(active_excel.filepath):
-        abs_path = os.path.abspath(active_excel.filepath) if active_excel else "None"
-        raise HTTPException(
-            status_code=400,
-            detail=f"Cannot start campaign: Active Excel file is missing at path: {abs_path}. Please upload the file again."
-        )
-        
-    if not active_voice or not os.path.exists(active_voice.filepath):
-        abs_path = os.path.abspath(active_voice.filepath) if active_voice else "None"
-        raise HTTPException(
-            status_code=400,
-            detail=f"Cannot start campaign: Active Voice file is missing at path: {abs_path}. Please upload the file again."
-        )
+    excel, voice = resolve_active_files(db, campaign.excel_file_id, campaign.voice_file_id)
+    assert_active_files(excel, voice)
 
     campaign.status = "Running"
     campaign.started_at = datetime.utcnow()
